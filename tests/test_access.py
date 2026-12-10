@@ -20,6 +20,7 @@ import pytest
 
 from app import access
 from app.models.role import Role
+from tests.fakes.cases import holding
 
 
 def _session(uid: str, *, committees: list[str] | None = None, is_root: bool = False, e2e_roles=None):
@@ -29,22 +30,26 @@ def _session(uid: str, *, committees: list[str] | None = None, is_root: bool = F
     return asfquart.session.ClientSession(raw)
 
 
-@pytest.mark.parametrize(
-    ("uid", "role"),
-    [("ada", Role.SECRETARY)],
-)
-def test_a_configured_uid_holds_its_role_and_no_other(app, uid, role):
+@pytest.fixture
+def read(monkeypatch) -> None:
+    """The roles as the directory read them last: ada the Secretary, bob an admin."""
+    holding(monkeypatch, admins=("bob",), secretaries=("ada",))
+
+
+@pytest.mark.parametrize(("uid", "role"), [("ada", Role.SECRETARY), ("bob", Role.ADMIN)])
+def test_a_uid_the_directory_read_holds_its_role_and_no_other(app, read, uid, role):
     assert access.roles_of(_session(uid)) == {role}
 
 
-def test_a_uid_on_no_list_holds_nothing(app):
+def test_a_uid_the_directory_did_not_read_holds_nothing(app, read):
     assert access.roles_of(_session("zed")) == frozenset()
 
 
-def test_tooling_and_root_are_admins_and_nothing_more(app):
-    assert access.roles_of(_session("zed", committees=["tooling"])) == {Role.ADMIN}
-    assert access.roles_of(_session("zed", is_root=True)) == {Role.ADMIN}
-    assert access.roles_of(_session("zed", committees=["httpd"])) == frozenset()
+def test_what_the_session_says_of_tooling_and_root_grants_nothing(app, read):
+    """An admin is a member of LDAP's `cn=tooling` or `cn=infrastructure-root`, as the directory reads them, and not
+    whoever the session names a member of the PMC or root."""
+    assert access.roles_of(_session("zed", committees=["tooling"])) == frozenset()
+    assert access.roles_of(_session("zed", is_root=True)) == frozenset()
 
 
 def test_the_test_login_grants_nothing_unless_e2e_is_on(app, monkeypatch):
@@ -55,9 +60,9 @@ def test_the_test_login_grants_nothing_unless_e2e_is_on(app, monkeypatch):
     assert access.roles_of(_session("zed", e2e_roles=["secretary"])) == {Role.SECRETARY}
 
 
-def test_a_name_that_is_not_a_role_is_ignored(app, monkeypatch):
+def test_a_name_that_is_not_a_role_the_directory_gives_is_ignored(app, monkeypatch):
     monkeypatch.setenv("DIRECTORY_E2E", "1")
-    assert access.roles_of(_session("zed", e2e_roles=["director", "admin"])) == {Role.ADMIN}
+    assert access.roles_of(_session("zed", e2e_roles=["director", "nobody", "admin"])) == {Role.ADMIN}
 
 
 def test_the_refusal_names_every_role_that_would_have_done():

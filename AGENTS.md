@@ -34,10 +34,17 @@ feature.
   is made from the fixtures, and its difference is a CI artifact and a step summary
   that anybody can read, so it publishes whatever the fixtures hold. Every route that
   reads the directory is role-gated, not only the ones that change it. The
-  directory will hold the only LDAP write bind and an audit log of LDAP changes,
-  and that log will name people. The rules for the bind's credentials and for what
-  the log may record are written with the first code that reads or writes LDAP;
-  nothing here does yet, and until then the rule above has no exception.
+  directory holds the only LDAP write bind and an audit log of LDAP changes, and
+  that log names people:
+  - **The bind's credentials** are `ldap.binddn` and `ldap.bindpw` in config.yaml,
+    which Puppet writes. Nothing logs or answers them, and no test uses a real one:
+    tests bind to the LDAP stand-in in memory (`tests/behaviour/directory.py`).
+  - **The audit log** (`directoryaudit`, `app/directory/audit.py`) records a uid for
+    a change to a group, and the name or the address before and after for a change
+    to an account. Only the routes behind SECRETARY or ADMIN read it
+    (`app/directory/api/audit.py`), and the admin data browser does not show it
+    (`NOT_BROWSABLE`). The application log may name a uid or a group's dn, and never
+    a name or an address an account holds.
 - **Before any interface change, read the design book *and* load the
   `frontend-design` skill.** Both, together, every time.
   [`docs/design-book.html`](docs/design-book.html) is the design system this
@@ -70,7 +77,15 @@ here runs it), use `make container-pytest` for the question you have.
   of `assets/vite.config.js`).
 - API routes: add a module under `app/api/routes/` and import it in
   `app/api/routes/__init__.py`, or its routes do not exist.
-- Roles: `app/models/role.py`, worked out per request in `app/access.py`.
+- The directory: `app/directory/` - LDAP, the audit, the comparison with the roster,
+  and its routes under `/api/directory` (`app/directory/api/`). What it does and why
+  is in [docs/directory.md](docs/directory.md). It asks the roster over HTTP alone
+  (`app/roster/client.py`), and what it does besides answering is in `app/tasks.py`.
+- API routes are on the shared `API` blueprint of `asfauthz.quart.api`, which brings
+  the guard and the answers to an error.
+- Roles: the directory reads who holds them (`app/directory/roles.py`); the API's
+  routes check them with `asfauthz.quart.access.require_role`, and the pages with
+  `app/access.py`, which the test login can grant to (`DIRECTORY_E2E`).
   Every mutating route carries `require_role(..., to="...")`, and so does every
   route that reads the directory.
 - Database: add models in `app/db/models.py` plus a sequential Alembic

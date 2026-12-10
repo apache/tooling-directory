@@ -15,13 +15,13 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""Who is signed in, which roles they hold, and the decorators that refuse everybody else.
+"""Who is signed in to the pages, which roles they hold, and the decorators that refuse everybody else.
 
-Roles are worked out per request from the session and the configuration, and never stored on
-the session: a uid taken off the configured list loses the role on the next request rather than
-when the cookie expires. The one exception is the end-to-end harness, whose test login names the
-roles it wants (see `e2e_login` in app/client/routes.py) - honoured only while DIRECTORY_E2E is set,
-which no deployed instance sets.
+Roles are those the directory reads itself (`app.directory.roles`, which the API's routes check through
+`asfauthz.quart.access` too), asked at each request and never stored on the session: a uid that leaves
+`cn=tooling` loses the role at the directory's next reading rather than when the cookie expires. The one exception
+is the end-to-end harness, whose test login names the roles it wants (see `e2e_login` in app/client/routes.py) -
+honoured only while DIRECTORY_E2E is set, which no deployed instance sets.
 """
 
 from __future__ import annotations
@@ -33,10 +33,11 @@ from typing import TYPE_CHECKING, Any
 
 import asfquart.session
 import quart
+from asfauthz.quart.access import role_refusal
 from asfquart.auth import AuthenticationFailed, Requirements
 from asfquart.base import ASFQuartException
 
-from app import config
+from app.directory import roles as directory_roles
 from app.models.role import Role
 
 if TYPE_CHECKING:
@@ -70,22 +71,14 @@ class User:
 
 
 def roles_of(client_session: asfquart.session.ClientSession) -> frozenset[Role]:
-    uid = str(client_session.uid)
-    configured = config.get().roles
-    roles: set[Role] = set()
+    holding = directory_roles.DirectorySource().holding(str(client_session.uid))
+    roles: set[Role] = set(holding.roles) if holding is not None else set()
 
-    if uid in configured.secretary:
-        roles.add(Role.SECRETARY)
-    # Tooling maintains the instance, as in BAT; infra-root may too.
-    if client_session.is_root or "tooling" in (client_session.committees or []):
-        roles.add(Role.ADMIN)
-
+    # the test login grants none but the roles the directory gives
     if e2e_enabled():
         for name in (client_session.metadata or {}).get(E2E_ROLES_KEY, []):
-            try:
+            if name in directory_roles.GIVEN:
                 roles.add(Role(name))
-            except ValueError:
-                continue
 
     return frozenset(roles)
 
@@ -115,13 +108,6 @@ async def user_or_abort() -> User:
     if user is None:
         raise AuthenticationFailed(Requirements.E_NOT_LOGGED_IN, errorcode=401)
     return user
-
-
-def role_refusal(roles: Sequence[Role], to: str) -> str:
-    """ "Only users with role 'secretary' can edit the directory", for any number of roles."""
-    named = [f"'{role}'" for role in roles]
-    listed = named[0] if len(named) == 1 else f"{', '.join(named[:-1])} or {named[-1]}"
-    return f"Only users with role {listed} can {to}"
 
 
 def require_role(*roles: Role, to: str):

@@ -15,24 +15,17 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""The JSON API the Svelte islands talk to. Every route is under /api and needs a session."""
+"""The JSON API, on the shared `API` blueprint (`asfauthz.quart.api`), under /api: the routes the Svelte islands
+talk to, and the directory's own (`app.directory.api`). The blueprint's guard comes with it - a session, or a JWT
+of a service a route names - and so do its answers to an error, as plain text.
 
-import quart
+This blueprint grants no cross-origin access, and needs none: the app's own frontend is served from this origin.
+"""
 
-from app import access
+from asfauthz.quart.api import API as API
 
-API = quart.Blueprint("api", __name__, url_prefix="/api")
+from app.directory import api as directory
 
+from . import routes
 
-@API.before_request
-async def check_authentication() -> None:
-    # Signed in, at least; each route then says which roles it wants with `require_role`.
-    await access.user_or_abort()
-
-
-# This blueprint grants no cross-origin access, and needs none: the app's own frontend is served
-# from this origin. A session reaches it by cookie, which a browser does not send to a response
-# granting `*` anyway.
-
-from . import handlers
-from .routes import *  # noqa: F403
+__all__ = ["API", "directory", "routes"]

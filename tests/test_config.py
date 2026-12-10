@@ -21,33 +21,36 @@ import pytest
 
 from app import config
 
+_URLS = "agenda:\n  url: https://agenda.example\nroster:\n  url: https://roster.example\n"
+"""What a configuration cannot leave out: where BAT core and the roster answer."""
 
-def test_an_empty_config_file_is_every_default(tmp_path: pathlib.Path):
+
+def test_an_empty_config_file_is_refused_for_the_urls_it_cannot_leave_out(tmp_path: pathlib.Path):
     path = tmp_path / "config.yaml"
     path.write_text("")
 
+    with pytest.raises(ValueError, match=r"(?s)agenda.*roster"):
+        config.load_app_config(path)
+
+
+def test_the_urls_alone_are_every_default_besides(tmp_path: pathlib.Path):
+    path = tmp_path / "config.yaml"
+    path.write_text(_URLS)
+
     loaded = config.load_app_config(path)
 
-    assert loaded == config.AppConfig()
     assert loaded.base.state_dir == "./state"
+    assert (loaded.ldap, loaded.pubsub, loaded.roster.of_record) == (None, None, False)
 
 
 def test_no_smtp_block_means_no_mail(tmp_path: pathlib.Path):
     path = tmp_path / "config.yaml"
-    path.write_text("base:\n  dev_mode: true\n")
+    path.write_text("base:\n  dev_mode: true\n" + _URLS)
 
     loaded = config.load_app_config(path)
 
     assert loaded.smtp is None
     assert not loaded.is_smtp_configured()
-
-
-def test_a_name_that_is_not_a_role_is_an_error_not_a_role_nobody_holds(tmp_path: pathlib.Path):
-    path = tmp_path / "config.yaml"
-    path.write_text("roles:\n  secretarial_team: [me]\n")
-
-    with pytest.raises(ValueError, match="secretarial_team"):
-        config.load_app_config(path)
 
 
 def test_a_missing_config_file_is_an_error(tmp_path: pathlib.Path):
