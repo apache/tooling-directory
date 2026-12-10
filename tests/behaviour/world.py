@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import dataclasses
 import datetime
+import importlib
 import os
 import pathlib
 import sys
@@ -52,12 +53,15 @@ whether or not `make build` has run in the checkout - a build names its bundles 
 
 @dataclasses.dataclass(frozen=True)
 class Reader:
-    """Somebody reading the app, as the session OAuth would give them."""
+    """Somebody reading the app, as the session OAuth would give them, and the roles the test login grants."""
 
     name: str
     uid: str | None
     pmcs: tuple[str, ...] = ()
-    """The session's committees, as LDAP would give them to OAuth. `tooling` is what makes an admin."""
+    """The session's committees, as LDAP would give them to OAuth."""
+    roles: tuple[str, ...] = ()
+    """What the test login grants the session (`/e2e/login/<uid>?roles=`): the roles the reader holds wherever the
+    app's configuration says they hold them too, and wherever it does not."""
     is_member: bool = True
     is_root: bool = False
 
@@ -66,10 +70,10 @@ READERS: tuple[Reader, ...] = (
     Reader("anonymous", None),
     # signed in, and holding no role here
     Reader("signed-in", "dan"),
-    # the Secretary, by the suite's configuration (tests/conftest.py, TEST_ROLES)
-    Reader("secretary", "ada"),
-    # on the Tooling PMC by the session, which is what makes an admin
-    Reader("admin", "eve", pmcs=("tooling",)),
+    # the Secretary
+    Reader("secretary", "ada", roles=("secretary",)),
+    # an admin, and on the Tooling PMC by the session
+    Reader("admin", "eve", pmcs=("tooling",), roles=("admin",)),
     # infrastructure root and nothing else - not a member, on no committee - so that what `isRoot` alone
     # opens is answered to somebody
     Reader("root", "rootonly", is_member=False, is_root=True),
@@ -83,20 +87,28 @@ class Clients:
     app: Any
     by_reader: dict[str, Any]
     signed_in: dict[str, tuple[Any, ...]] = dataclasses.field(default_factory=dict)
-    """What each reader was when signed in: the roles configured for the uid, and the session's flags."""
+    """What each reader was when signed in: the session's flags, and the roles the test login granted it."""
 
 
-def _standing(reader: Reader) -> Any:
-    from app import config
-
-    roles = config.get().roles
-    return sorted(name for name in ("secretary",) if reader.uid in getattr(roles, name))
+def hold_the_directory_s_roles(monkeypatch: Any) -> None:
+    """Each reader's roles where the app reads them from LDAP and the roster (`app.directory.roles`), which the
+    record serves neither of: the Secretary's and the admin's, as the test login grants them. An app without that
+    module gives the roles by its configuration and the test login alone, and holds nothing here."""
+    try:
+        # by name, so that the type checker asks nothing of a module the app may not have
+        roles: Any = importlib.import_module("app.directory.roles")
+    except ModuleNotFoundError:
+        return
+    held = {
+        role: frozenset(reader.uid for reader in READERS if role in reader.roles) for role in ("secretary", "admin")
+    }
+    monkeypatch.setattr(roles, "_READ", roles._Read(admins=held["admin"], secretaries=held["secretary"]))
 
 
 async def _session(app: Any, client: Any) -> Any:
     async with client.session_transaction() as session:
         stored = session.get(app.app_id) or {}
-        return {key: stored.get(key) for key in ("uid", "isMember", "isChair", "isRoot", "pmcs")}
+        return {key: stored.get(key) for key in ("uid", "isMember", "isChair", "isRoot", "pmcs", "metadata")}
 
 
 async def sign_in_as(app: Any, client: Any, reader: Reader) -> None:
@@ -105,7 +117,7 @@ async def sign_in_as(app: Any, client: Any, reader: Reader) -> None:
     was = os.environ.get("DIRECTORY_E2E")
     os.environ["DIRECTORY_E2E"] = "1"
     try:
-        response = await client.get(f"/e2e/login/{reader.uid}")
+        response = await client.get(f"/e2e/login/{reader.uid}?roles={','.join(reader.roles)}")
     finally:
         if was is None:
             del os.environ["DIRECTORY_E2E"]
@@ -127,18 +139,18 @@ async def log_in_everyone(app: Any) -> Clients:
     for reader in READERS:
         if reader.uid is not None:
             client = clients.by_reader[reader.name]
-            clients.signed_in[reader.name] = (_standing(reader), await _session(app, client))
+            clients.signed_in[reader.name] = await _session(app, client)
     return clients
 
 
 async def who_changed(clients: Clients) -> list[str]:
-    """Each reader whose configured roles or session are no longer what sign-in gave them."""
+    """Each reader whose session is no longer what sign-in gave it."""
     changed = []
     for reader in READERS:
         if reader.uid is None:
             continue
         client = clients.by_reader[reader.name]
-        now = (_standing(reader), await _session(clients.app, client))
+        now = await _session(clients.app, client)
         if now != clients.signed_in[reader.name]:
             changed.append(f"{reader.name}: signed in as {clients.signed_in[reader.name]}, now {now}")
     return changed
