@@ -130,9 +130,8 @@ The directory logs every change to LDAP it makes or sees, in `directoryaudit`
 
 - **Its own writes,** as it makes them: the group, who was added or removed as a member or an owner,
   and the roster change carried out.
-- **Anybody else's,** on LDAP's change event. BAT already listens to the `ldap` topic
-  (`app/watched_changes.py`), and hands each event to the directory before it reloads its roster
-  (`directory.on_ldap_event`, which `app.webapp` registers through `watched_changes.on_ldap`). The
+- **Anybody else's,** on LDAP's change event. The directory listens to the `ldap` topic
+  (`app/tasks.py`), and hands each event to `directory.on_ldap_event`. The
   directory takes the entry that changed from the event's `dn`, reads it again, logs how it differs from the last
   reading, and names whoever LDAP says modified it last (`modifiersName`). A change by somebody else
   to a group the directory writes - a current PMC's project group, under its name or a name it had,
@@ -219,6 +218,12 @@ it (`pubsub.publish_url` on BAT's side): without that, a change reaches the dire
 its audit log (`directoryaudit`), in `app/directory/tables.py`, migrated by `app/db/migrations`. A deployment starts
 from a copy of the database BAT made, at its revision 0002 (apache/tooling-migration#8). Revision 0002 copied the
 rows from BAT core's database there; here it copies nothing, and is kept so that a copied database is at head.
+It cannot be undone: the way down would drop the audit log and the directory's place in the roster's changes.
+
+A database made here has no place in the roster's changes. With LDAP configured the directory then applies none of
+them (`directory.find_its_place`, at startup): from the start of the log it would carry every change the roster
+ever made into LDAP again. Its place comes with BAT's copy, or is set by hand - a `rostercursor` row for
+`directory`, `applied_through` the roster's newest change.
 
 ## Where it is not yet what it should be
 

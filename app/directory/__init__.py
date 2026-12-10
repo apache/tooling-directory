@@ -17,22 +17,19 @@
 
 """The directory service: what the roster says about the Foundation's people, carried into LDAP.
 
-It runs inside BAT for now and is written to be moved out. It knows two things about BAT, and each is
-the call a service outside it would make instead: the roster's changes, and the roster's record, which
-it squares cn=pmc-chairs with - both through the roster's client (`app.roster.client`: `changes` and
-`record`). BAT reads what it writes only through its client: its own place in the roster's changes
-(`RosterCursor`), its audit log of LDAP (`audit`) and its daily comparison, which /admin/server-status
-asks of `client.status`.
+It reads two things of the roster, over HTTP (`app.roster.client`): its changes, and its record, which it squares
+cn=pmc-chairs with. BAT reads what it keeps through its routes: its own place in the roster's changes
+(`RosterCursor`), its audit log of LDAP (`audit`) and its daily comparison, which BAT's /admin/server-status asks
+of `GET /api/directory/status`.
 
-It is also who BAT asks who a uid is (`people`), and it reads LDAP again on each of LDAP's change
-events, logging what somebody else changed (`on_ldap_event`, which `app.webapp` registers with
-`app.watched_changes.on_ldap`). Once a day it compares the groups it writes with the roster (`drift`).
-Its routes are in `app.directory.api`, and its tables in the admin data browser in `app.directory.admin`.
+It is also who BAT asks who a uid is (`people`), and it reads LDAP again on each of LDAP's change events, logging
+what somebody else changed (`on_ldap_event`, which `app.tasks` listens with). Once a day it compares the groups it
+writes with the roster (`drift`). Its routes are in `app.directory.api`.
 
 A notification only wakes it. What it does is catch up: every change after its place, in the order
 the roster made them. A change that fails stops the catch-up and is tried again at the next, with every
 later one waiting behind it - a member added and then removed must reach LDAP in that order. See
-docs/directory-service.md.
+docs/directory.md.
 """
 
 from __future__ import annotations
@@ -56,11 +53,30 @@ _LOCK: Final = LoopLock()
 twice, concurrently."""
 
 
+NO_PLACE: Final = (
+    "no place in the roster's changes: the database is not a copy of BAT's directory.db (apache/tooling-migration#8)"
+)
+"""Why a directory with LDAP and a new database applies nothing (`find_its_place`)."""
+
+_UNPLACED: list[bool] = [False]
+
+
 def idle() -> str | None:
     """Why this service applies nothing at all, or None where it catches up."""
+    if _UNPLACED[0]:
+        return NO_PLACE
     if not config.get().is_ldap_configured() and not config.get().base.dev_mode:
         return "no LDAP configured"
     return None
+
+
+async def find_its_place() -> None:
+    """At startup: a directory with LDAP and no place in the roster's changes started from a database of its own,
+    and not from BAT's copy - it would carry every change the roster ever made into LDAP again, from the first. It
+    applies nothing until its place is there (`idle`), restored from BAT's database or set by hand."""
+    _UNPLACED[0] = config.get().is_ldap_configured() and not await service.has_roster_cursor(CONSUMER)
+    if _UNPLACED[0]:
+        _LOGGER.error("directory: %s", NO_PLACE)
 
 
 @acting_as(DIRECTORY)
@@ -105,7 +121,7 @@ async def reread() -> None:
 
 @acting_as(DIRECTORY)
 async def on_ldap_event(event: dict[str, Any]) -> None:
-    """One of LDAP's change events, as pubsub hands it over (`app.watched_changes.on_ldap`): read the entry
+    """One of LDAP's change events, as pubsub hands it over (`app.tasks`): read the entry
     its `dn` names again and log what changed (`audit.observe`) - or, where that fails, everything again."""
     dn = event.get("dn")
     try:

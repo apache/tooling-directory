@@ -16,7 +16,7 @@
 # under the License.
 
 """What the directory's daily check found: LDAP compared with the roster, and what does not hold together
-in LDAP. See docs/directory-service.md.
+in LDAP. See docs/directory.md.
 
 The Secretary's and an admin's, as the server status page is.
 """

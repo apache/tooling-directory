@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""Who a uid is, as the directory reads LDAP. See docs/directory-service.md.
+"""Who a uid is, as the directory reads LDAP. See docs/directory.md.
 
 Open to anyone who may sign in to BAT: a name and the addresses an account has are what any account can
 already read in LDAP. BAT's client of the directory (apache/tooling-agenda `app/directory/client.py`) asks these.

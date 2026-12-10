@@ -41,6 +41,12 @@ async def get_roster_cursor(consumer: str) -> RosterCursor:
         return await session.get(RosterCursor, consumer) or RosterCursor(consumer=consumer)
 
 
+async def has_roster_cursor(consumer: str) -> bool:
+    """Whether `consumer` has a place in the roster's changes at all, rather than the start a new database gives."""
+    async with database.session() as session:
+        return await session.get(RosterCursor, consumer) is not None
+
+
 async def save_roster_cursor(cursor: RosterCursor) -> None:
     cursor.at = datetime.datetime.now(datetime.UTC)
     async with database.session() as session:

@@ -110,6 +110,8 @@ def setup(quart_app: QuartApp, app_config: AppConfig, test_environment: bool) ->
 
     @quart_app.before_serving
     async def read_and_listen() -> None:
+        # its own database alone, which the app has opened by now: before anything could catch up
+        await directory.find_its_place()
         # Read once the app serves, and not before: the roster and BAT core check the JWT of a request the directory
         # makes against the keys it serves, which it cannot serve while this hook holds the startup. Until LDAP is
         # read its routes answer 503 (`people.NotReadError`), and until the roles are, a check refuses.

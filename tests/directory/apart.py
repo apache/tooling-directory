@@ -54,7 +54,7 @@ def _ldap() -> Server:
 def main(app_dir: str, port: int) -> None:
     stand_in(pytest.MonkeyPatch(), _ldap())
     from app import webapp
-    from app.directory import roles
+    from app.directory import people, roles
 
     read = asyncio.Event()
     refresh = roles.refresh
@@ -68,6 +68,11 @@ def main(app_dir: str, port: int) -> None:
 
     @app.get("/test/ready")
     async def ready() -> tuple[str, int]:
+        # the roles and the accounts, which the app reads at once
+        try:
+            people.known()
+        except people.NotReadError:
+            return "reading", 503
         return ("read", 200) if read.is_set() else ("reading", 503)
 
     @app.get("/test/roles/<uid>")

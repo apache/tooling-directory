@@ -40,3 +40,5 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     """Downgrade schema."""
+    # the way down passes 0001, which drops the audit log and the directory's place in the roster's changes
+    raise RuntimeError("directory: revision 0002 cannot be undone - restore directory.db from a backup instead")

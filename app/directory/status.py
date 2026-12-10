@@ -31,6 +31,10 @@ NEWEST_UNEXPECTED: Final[int] = 24
 """How many of the newest unsettled changes somebody else made are answered; the rest are in the audit log."""
 
 
+_UNEXPECTED_FIELDS: Final = {"at", "entry", "attribute", "change", "value", "by"}
+"""What BAT's client reads of an unsettled change (`Unexpected`, apache/tooling-agenda `app/directory/client.py`)."""
+
+
 async def document() -> dict[str, Any]:
     """The answer of `GET /api/directory/status`, before it is written as JSON."""
     cursor = await service.get_roster_cursor(directory.CONSUMER)
@@ -39,6 +43,6 @@ async def document() -> dict[str, Any]:
     return {
         "cursor": cursor.model_dump(include={"applied_through", "stopped_at", "detail"}),
         "idle": directory.idle(),
-        "unexpected": [row.model_dump() for row in unexpected],
+        "unexpected": [row.model_dump(include=_UNEXPECTED_FIELDS) for row in unexpected],
         "drift": None if last is None else dataclasses.asdict(last),
     }

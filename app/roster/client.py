@@ -83,7 +83,12 @@ def _answered[T](adapter: pydantic.TypeAdapter[T], answer: object) -> T:
     try:
         return adapter.validate_python(answer)
     except pydantic.ValidationError as error:
-        raise UnavailableError(f"the roster answered what its route does not: {error}") from error
+        # where and what, never the value: an answer holds people's names and addresses, and this reaches the log
+        wrong = "; ".join(
+            f"{'.'.join(str(part) for part in found['loc'])}: {found['msg']}"
+            for found in error.errors(include_input=False, include_url=False)
+        )
+        raise UnavailableError(f"the roster answered what its route does not: {wrong}") from error
 
 
 def _as_the_route_writes(answer: object) -> dict[str, Any]:

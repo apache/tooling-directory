@@ -16,7 +16,7 @@
 # under the License.
 
 """The directory's audit log of LDAP, and settling a change somebody made round the roster. See
-docs/directory-service.md.
+docs/directory.md.
 
 The Secretary's and an admin's, as the server status page is.
 """
@@ -39,7 +39,7 @@ if TYPE_CHECKING:
 _LOGGER: Final[logging.Logger] = logging.getLogger(__name__)
 
 _AUDIT_ROWS: Final[int] = 200
-"""The newest changes a page shows; the rest are in the admin data browser."""
+"""The newest changes a page shows."""
 
 
 @API.route("/directory/audit", methods=["GET"])

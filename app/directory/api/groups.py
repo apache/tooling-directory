@@ -16,7 +16,7 @@
 # under the License.
 
 """Who is in a group, as the directory reads LDAP: a project group, and the service groups BAT core seats its
-directors and its admins from. See docs/directory-service.md."""
+directors and its admins from. See docs/directory.md."""
 
 from __future__ import annotations
 

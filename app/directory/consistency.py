@@ -29,7 +29,7 @@ need nothing but LDAP and the roster's record.
 
 It runs with the daily comparison (`drift.compare`), and like it reports and changes nothing. What it
 reads of an account it reads with a search of its own, not through `app.directory.ldap.People`, which
-BAT's roster shares. See docs/directory-service.md.
+BAT's roster shares. See docs/directory.md.
 """
 
 from __future__ import annotations

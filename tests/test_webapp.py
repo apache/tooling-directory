@@ -122,7 +122,7 @@ async def test_the_admin_pages_are_refused_to_a_secretary(authenticated_client):
 
 
 async def test_an_admin_sees_the_server_status_and_the_data_browser(authenticated_client, monkeypatch):
-    holding(monkeypatch, secretaries=("ada",))
+    holding(monkeypatch, admins=("eve", "zed"), secretaries=("ada",))
     client = await authenticated_client("zed", "admin")
 
     status = await client.get("/admin/server-status")
