@@ -131,6 +131,10 @@ def _choices(rule: str, name: str, converter: str, values: Values) -> list[str] 
         return ["1", UNKNOWN_INT]
     by_name: dict[str, list[str]] = {
         "table_name": values.tables,
+        # an LDAP group (`/api/directory/...`): one the directory answers for, and one it does not
+        "cn": ["board", "tooling", "arbustum"],
+        # an account: each reader's own
+        "uid": [reader.uid for reader in world.READERS if reader.uid is not None],
         # a catch-all is asked what it does with a path nothing routes
         "_path": [],
     }

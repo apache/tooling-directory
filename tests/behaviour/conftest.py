@@ -86,6 +86,7 @@ async def clients(running_app: Any, monkeypatch: pytest.MonkeyPatch) -> world.Cl
     from app import config
 
     world.pin_the_server_status(monkeypatch)
+    world.hold_the_directory_s_roles(monkeypatch)
     normalise.name_the_directories(state_dir=str(config.get().base.state_dir_path))
     normalise.take_counts()
     clients = await world.log_in_everyone(running_app)
