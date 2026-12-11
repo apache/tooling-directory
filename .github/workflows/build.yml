@@ -44,6 +44,11 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
+      - name: Install the headers bonsai builds against, for LDAP
+        uses: ./.github/actions/apt-install
+        with:
+          packages: libldap2-dev libsasl2-dev
+
       - name: Install uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
@@ -142,6 +147,11 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version-file: .python-version
+
+      - name: Install the headers bonsai builds against, for LDAP
+        uses: ./.github/actions/apt-install
+        with:
+          packages: libldap2-dev libsasl2-dev
 
       - name: Install uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
@@ -300,6 +310,11 @@ jobs:
         with:
           python-version: ${{ env.QUALITY_PY_VERSION }}
 
+      - name: Install the headers bonsai builds against, for LDAP
+        uses: ./.github/actions/apt-install
+        with:
+          packages: libldap2-dev libsasl2-dev
+
       - name: Install uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
@@ -369,6 +384,11 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version-file: .python-version
+
+      - name: Install the headers bonsai builds against, for LDAP
+        uses: ./.github/actions/apt-install
+        with:
+          packages: libldap2-dev libsasl2-dev
 
       - name: Install uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
@@ -448,6 +468,11 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version-file: .python-version
+
+      - name: Install the headers bonsai builds against, for LDAP
+        uses: ./.github/actions/apt-install
+        with:
+          packages: libldap2-dev libsasl2-dev
 
       - name: Install uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
