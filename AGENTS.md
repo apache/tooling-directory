@@ -42,7 +42,8 @@ feature.
   - **The audit log** (`directoryaudit`, `app/directory/audit.py`) records a uid for
     a change to a group, and the name or the address before and after for a change
     to an account. Only the routes behind SECRETARY or ADMIN read it
-    (`app/directory/api/audit.py`), and the admin data browser does not show it
+    (`app/directory/api/audit.py`) - the one place an admin is sent a personal
+    field (see "Adding tables to the DB") - and the admin data browser does not show it
     (`NOT_BROWSABLE`). The application log may name a uid or a group's dn, and never
     a name or an address an account holds.
 - **Before any interface change, read the design book *and* load the
@@ -121,9 +122,11 @@ updates is incomplete. [assets/AGENTS.md](assets/AGENTS.md) has the rest.
 
 ## Adding tables to the DB
 
-Personal data is the Secretary's alone. Admin - the Tooling PMC and infra root - keeps the
-tool running and is never sent a personal field: not shown, and not selected or serialised either,
-so it does not travel over the wire to them.
+Personal data is the Secretary's alone, with one exception: the audit log of LDAP, which an admin
+reads as well (`app/directory/api/audit.py`), since it is how a change made round the directory is
+found and settled. Otherwise Admin - the Tooling PMC and infra root - keeps the tool running and is
+never sent a personal field: not shown, and not selected or serialised either, so it does not
+travel over the wire to them.
 
 The admin data browser (`/admin/data`, `app/admin/routes.py`) shows a table only
 where `BROWSABLE` lists it, and only the columns listed there: an admin does not
