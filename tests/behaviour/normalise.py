@@ -89,6 +89,27 @@ RULES: tuple[Rule, ...] = (
         leaves=("?state=open", "?state=0123456789abcdef", '"state": "0123456789abcdef0123456789abcdef"'),
     ),
     Rule(
+        "service-key",
+        re.compile(r'^(\s*"(?:kid": "svc:[a-z_]+/|x": "))[A-Za-z0-9_-]{43}(?=",?$)', re.MULTILINE),
+        r"\1[key]",
+        "The key the directory signs its requests with and publishes at /.well-known/jwks.json: asfauthz's"
+        " `KeyRing` makes it from `cryptography`'s random source the first time the directory signs, which it"
+        " does at startup when it asks the roster for the Secretaries. Its thumbprint is its id. That one is"
+        " published, by whom and with which algorithm, are kept.",
+        rewrites=(
+            (
+                '   "kid": "svc:directory/m3QWEKCWx7R4gxHFFpdp-m24TCq7GjljvsMJhdngwsE",',
+                '   "kid": "svc:directory/[key]",',
+            ),
+            ('   "x": "whQIiWZLxFLF105WTqhtnv8mTXoKWTU2bU3I0sFfpPg"', '   "x": "[key]"'),
+        ),
+        leaves=(
+            '   "kid": "svc:directory/short",',
+            '   "kty": "OKP",',
+            '"x": "whQIiWZLxFLF105WTqhtnv8mTXoKWTU2bU3I0sFfpPg" in prose',
+        ),
+    ),
+    Rule(
         "session-cookie",
         re.compile(r"^(set-cookie: [^=;]+=)[^;\n]*", re.MULTILINE),
         r"\1[value]",
