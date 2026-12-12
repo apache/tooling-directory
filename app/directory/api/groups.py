@@ -22,18 +22,20 @@ from __future__ import annotations
 
 from typing import Any
 
-from asfauthz.quart.api import API, callable_by, callable_only_by
+from asfauthz.quart.access import require_role
+from asfauthz.quart.api import API, callable_only_by
 from asfauthz.quart.service_http import UnavailableError
+from asfauthz.roles import Role
 from asfauthz.service_identity import AGENDA
 
 from app.directory import people
 
 
 @API.route("/directory/projects/<cn>/members", methods=["GET"])
-@callable_by(AGENDA)
+@require_role(Role.SECRETARY, Role.ADMIN, to="read a project group", callers=(AGENDA,))
 async def directory_project_members(cn: str) -> tuple[Any, int]:
-    """The uids in a project group, a podling's included, as LDAP holds them: `[uid]`. Anyone signed in, as
-    `GET /api/directory/people/<uid>/groups` answers the same account by account. 404 where there is no such
+    """The uids in a project group, a podling's included, as LDAP holds them: `[uid]`. The Secretary's and an
+    admin's of those signed in, and BAT core's, whose `/api/project/<cn>/members` asks it. 404 where there is no such
     group, 503 without LDAP or while LDAP cannot be read."""
     try:
         members = await people.project_members(cn)

@@ -17,8 +17,11 @@
 
 """Who a uid is, as the directory reads LDAP. See docs/directory.md.
 
-Open to anyone who may sign in to BAT: a name and the addresses an account has are what any account can
-already read in LDAP. BAT's client of the directory (apache/tooling-agenda `app/directory/client.py`) asks these.
+One account, and the groups it is in, are open to anyone signed in: a name and the addresses an account has are
+what any account can already read in LDAP, and BAT's person page asks them with the reader's session. Every
+account at once, and the accounts made in a period, are the Secretary's and an admin's of those signed in
+(AGENTS.md): BAT asks them with its JWT, through its client of the directory (apache/tooling-agenda
+`app/directory/client.py`).
 """
 
 from __future__ import annotations
@@ -29,7 +32,9 @@ from typing import Any, Final
 
 import bonsai
 import quart
+from asfauthz.quart.access import require_role
 from asfauthz.quart.api import API, as_written, callable_by
+from asfauthz.roles import Role
 from asfauthz.service_identity import AGENDA, ROSTER
 
 from app.directory import people
@@ -38,7 +43,7 @@ _LOGGER: Final[logging.Logger] = logging.getLogger(__name__)
 
 
 @API.route("/directory/people", methods=["GET"])
-@callable_by(AGENDA, ROSTER)
+@require_role(Role.SECRETARY, Role.ADMIN, to="read every account", callers=(AGENDA, ROSTER))
 async def directory_people() -> tuple[Any, int]:
     """Every account the directory knows: `[{uid, name, mail}]`, by uid. 503 until it has read LDAP."""
     try:
@@ -49,7 +54,7 @@ async def directory_people() -> tuple[Any, int]:
 
 
 @API.route("/directory/accounts-created", methods=["GET"])
-@callable_by(AGENDA)
+@require_role(Role.SECRETARY, Role.ADMIN, to="read the accounts LDAP made", callers=(AGENDA,))
 async def directory_accounts_created() -> quart.Response:
     """The accounts LDAP created from `?since=` to `?until=` (`YYYY-MM-DD`, both days included; either left out
     is no bound), as the directory's last reading of every account has them (`people.accounts_created`):

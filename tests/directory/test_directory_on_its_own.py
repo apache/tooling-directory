@@ -29,7 +29,7 @@ import pytest
 from asfauthz.quart.service_http import UnavailableError
 
 from app import directory
-from app.directory import ldap
+from app.directory import ldap, people
 from app.directory import service as directory_service
 from app.roster import client as roster_client
 from tests.fakes.cases import holding
@@ -132,3 +132,34 @@ def test_the_revision_that_was_bat_s_copy_cannot_be_undone(tmp_path) -> None:
 
     with pytest.raises(RuntimeError, match="cannot be undone"):
         alembic.command.downgrade(configured, "base")
+
+
+@pytest.mark.parametrize(
+    "path", ["/api/directory/people", "/api/directory/accounts-created", "/api/directory/projects/arbustum/members"]
+)
+async def test_every_account_at_once_is_the_secretary_s_and_an_admin_s_of_those_signed_in(
+    running_app, authenticated_client, bat, monkeypatch, path
+) -> None:
+    """Refused to a member with no role here, by the role and not as somebody unknown; BAT core reads it by its
+    JWT."""
+    monkeypatch.setattr(people, "known", lambda: {"bob": None})
+    client = await authenticated_client("bob")
+
+    refused = await client.get(path)
+    as_bat = await running_app.test_client().get(path, headers={"Authorization": bat.bearer()})
+    holding(monkeypatch, secretaries=("bob",))
+    let_in = await client.get(path)
+
+    assert refused.status_code == 403
+    assert "Only users with role" in await refused.get_data(as_text=True)
+    assert let_in.status_code != 403
+    assert as_bat.status_code != 403
+
+
+async def test_one_account_and_its_groups_are_anyone_s_signed_in(authenticated_client, monkeypatch) -> None:
+    """What BAT's person page asks with the reader's session: a member with no role here gets past the guard."""
+    monkeypatch.setattr(people, "known", lambda: {"bob": None})
+    client = await authenticated_client("bob")
+
+    for path in ("/api/directory/people/nobody", "/api/directory/people/nobody/groups"):
+        assert (await client.get(path)).status_code not in (401, 403), path

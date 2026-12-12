@@ -33,7 +33,11 @@ feature.
   dev instance and the test suites never need production data. The behaviour record
   is made from the fixtures, and its difference is a CI artifact and a step summary
   that anybody can read, so it publishes whatever the fixtures hold. Every route that
-  reads the directory is role-gated, not only the ones that change it. The
+  reads the directory is role-gated, not only the ones that change it - but one account
+  and the groups it is in (`GET /api/directory/people/<uid>`, `.../groups`), which anyone
+  signed in reads, as BAT's person page does: a name and the addresses an account has
+  are what any account can already read in LDAP. Every account at once is the
+  Secretary's and an admin's. The
   directory holds the only LDAP write bind and an audit log of LDAP changes, and
   that log names people:
   - **The bind's credentials** are `ldap.binddn` and `ldap.bindpw` in config.yaml,
