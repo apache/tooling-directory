@@ -46,6 +46,11 @@ PYTHON_VERSION = "3.x"
 """What the server status page says the interpreter is: the record is of the app, and two runs of the
 same commit on two machines, or on one machine a patch release apart, must record the same thing."""
 
+SERVICE_KEY_SEED = bytes(range(32))
+"""The seed of the directory's signing key. The ring makes a key at random where its directory holds none
+(`asfauthz.service_identity.keys`), and every recording starts from an empty state directory, so
+`/.well-known/jwks.json` would otherwise publish another key on every run."""
+
 STATIC_ASSETS = pathlib.Path(__file__).resolve().parent / "static-assets"
 """A built bundle's stand-in: a manifest and the files it names, so that a page links the same names
 whether or not `make build` has run in the checkout - a build names its bundles by content hash."""
@@ -177,6 +182,24 @@ def pin_the_clock() -> Any:
     """Every reading of the wall clock, `datetime.now()` and `time.time()` alike, answers `NOW` and does
     not move. Monotonic time is left alone, so a timeout still runs out."""
     return time_machine.travel(NOW, tick=False)
+
+
+def pin_the_service_key() -> None:
+    """The directory's signing key, from `SERVICE_KEY_SEED`, in the file the ring would have made at `NOW`: the
+    newest key and not yet old, so the ring signs with it and publishes it rather than make one of its own."""
+    from asfauthz.quart import service_callers
+    from asfauthz.service_identity import DIRECTORY, keys
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    directory = service_callers.ring(DIRECTORY)._directory
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    pem = Ed25519PrivateKey.from_private_bytes(SERVICE_KEY_SEED).private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+    )
+    path = directory / f"{NOW.strftime(keys._STAMP)}.pem"
+    path.write_bytes(pem)
+    path.chmod(0o600)
 
 
 def pin_the_assets(monkeypatch: Any) -> None:
