@@ -532,10 +532,12 @@ class _Written:
 
 
 @pytest.mark.parametrize("operation", ["add", "modify"])
-async def test_dev_mode_sends_no_write_to_ldap(monkeypatch, operation) -> None:
+@pytest.mark.parametrize("dev_mode", [True, False])
+async def test_dev_mode_sends_no_write_to_ldap_and_otherwise_each_is_sent(monkeypatch, operation, dev_mode) -> None:
     """The only LDAP a dev instance has is the Foundation's: every write the directory makes goes through
     `Connection`, which refuses it there - an undo of the audit page as much as a change of the roster's."""
-    monkeypatch.setattr(config, "get", lambda: types.SimpleNamespace(base=types.SimpleNamespace(dev_mode=True)))
+    configured = types.SimpleNamespace(base=types.SimpleNamespace(dev_mode=dev_mode))
+    monkeypatch.setattr(config, "get", lambda: configured)
     written = _Written()
     entry = bonsai.LDAPEntry("cn=arbustum,ou=project,ou=groups,dc=apache,dc=org")
     modified: list[str] = []
@@ -544,25 +546,13 @@ async def test_dev_mode_sends_no_write_to_ldap(monkeypatch, operation) -> None:
         modified.append(str(entry.dn))
 
     monkeypatch.setattr(entry, "modify", modify, raising=False)
+    connection = ldap.Connection(cast("Any", written))
 
-    with pytest.raises(ldap.NotWrittenError, match="dev mode writes no LDAP"):
-        await getattr(ldap.Connection(cast("Any", written)), operation)(entry)
+    if dev_mode:
+        with pytest.raises(ldap.NotWrittenError, match="dev mode writes no LDAP"):
+            await getattr(connection, operation)(entry)
+    else:
+        await getattr(connection, operation)(entry)
 
-    assert (written.sent, modified) == ([], [])
-
-
-@pytest.mark.parametrize("operation", ["add", "modify"])
-async def test_outside_dev_mode_a_write_is_sent(monkeypatch, operation) -> None:
-    monkeypatch.setattr(config, "get", lambda: types.SimpleNamespace(base=types.SimpleNamespace(dev_mode=False)))
-    written = _Written()
-    entry = bonsai.LDAPEntry("cn=arbustum,ou=project,ou=groups,dc=apache,dc=org")
-    modified: list[str] = []
-
-    async def modify(timeout: float) -> None:
-        modified.append(str(entry.dn))
-
-    monkeypatch.setattr(entry, "modify", modify, raising=False)
-
-    await getattr(ldap.Connection(cast("Any", written)), operation)(entry)
-
-    assert written.sent + modified == ([f"add {entry.dn}"] if operation == "add" else [str(entry.dn)])
+    sent = [f"add {entry.dn}"] if operation == "add" else [str(entry.dn)]
+    assert written.sent + modified == ([] if dev_mode else sent)

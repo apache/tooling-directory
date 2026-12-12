@@ -242,6 +242,9 @@ async def undo(row_id: int, by: str) -> DirectoryAudit:
             written = await _write(row, cn, kind)
         except NotFoundError, NotSettleableError:
             raise
+        except ldap.NotWrittenError as ex:
+            # dev mode: not a failure to try again later, but a write this instance never makes
+            raise NotSettleableError(str(ex)) from ex
         except Exception as ex:
             raise LdapWriteError(str(ex)) from ex
         done = f"took {row.value} off" if row.change == "added" else f"put {row.value} back"

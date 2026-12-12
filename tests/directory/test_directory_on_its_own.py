@@ -163,3 +163,53 @@ async def test_one_account_and_its_groups_are_anyone_s_signed_in(authenticated_c
 
     for path in ("/api/directory/people/nobody", "/api/directory/people/nobody/groups"):
         assert (await client.get(path)).status_code not in (401, 403), path
+
+
+class _Sent:
+    """bonsai's connection under the real `ldap.Connection`: it answers one group, and records what is sent."""
+
+    def __init__(self, group: bonsai.LDAPEntry) -> None:
+        self.group = group
+        self.sent: list[str] = []
+
+    async def search(self, base: str, scope: Any, filter_exp: str | None, attrlist: list[str], timeout: float) -> Any:
+        return [self.group] if filter_exp == "cn=pmc-chairs" else []
+
+    async def add(self, entry: bonsai.LDAPEntry, timeout: float) -> None:
+        self.sent.append(f"add {entry.dn}")
+
+
+async def test_an_undo_in_dev_mode_is_refused_and_sends_nothing(authenticated_client, monkeypatch) -> None:
+    """Through the real `ldap.Connection`: not a 503 to try again later, but a write this instance never makes. The
+    change stays unsettled."""
+    import contextlib
+
+    from app import config
+    from app.directory import audit
+    from app.directory.tables import DirectoryAudit
+
+    group = bonsai.LDAPEntry(audit.dn_of_service("pmc-chairs"))
+    group["cn"] = ["pmc-chairs"]
+    group["member"] = ["uid=bt,ou=people,dc=apache,dc=org", "uid=sneaky,ou=people,dc=apache,dc=org"]
+    bonsai_connection = _Sent(group)
+
+    @contextlib.asynccontextmanager
+    async def connect() -> Any:
+        yield ldap.Connection(bonsai_connection)  # pyright: ignore[reportArgumentType]
+
+    monkeypatch.setattr(ldap, "connect", connect)
+    monkeypatch.setattr(people, "known", lambda: {"dle": None})
+    holding(monkeypatch, secretaries=("dle",))
+    await directory_service.save_directory_audit(
+        [DirectoryAudit(entry=str(group.dn), attribute="member", change="added", value="sneaky", unexpected=True)]
+    )
+    [row] = await directory_service.get_directory_audit(1)
+    monkeypatch.setattr(config.get().base, "dev_mode", True)
+    secretary = await authenticated_client("dle")
+
+    undone = await secretary.post(f"/api/directory/audit/{row.id}/undo")
+
+    assert undone.status_code == 409
+    assert "dev mode writes no LDAP" in await undone.get_data(as_text=True)
+    assert bonsai_connection.sent == []
+    assert [unsettled.id for unsettled in await directory_service.get_directory_audit(1, unexpected=True)] == [row.id]
