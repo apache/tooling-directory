@@ -1,0 +1,112 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+"""What the directory reads and writes in its own database (`app.db`): its place in the
+roster's changes, and its audit log of LDAP."""
+
+from __future__ import annotations
+
+import datetime
+from typing import TYPE_CHECKING, Any, cast
+
+import sqlmodel
+from sqlmodel import col
+
+from app import db as database
+from app.directory.tables import DirectoryAudit, RosterCursor
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from sqlalchemy.engine import CursorResult
+
+
+async def get_roster_cursor(consumer: str) -> RosterCursor:
+    """Where `consumer` is in the roster's changes - at the start, where it has never read them."""
+    async with database.session() as session:
+        return await session.get(RosterCursor, consumer) or RosterCursor(consumer=consumer)
+
+
+async def has_roster_cursor(consumer: str) -> bool:
+    """Whether `consumer` has a place in the roster's changes at all, rather than the start a new database gives."""
+    async with database.session() as session:
+        return await session.get(RosterCursor, consumer) is not None
+
+
+async def save_roster_cursor(cursor: RosterCursor) -> None:
+    cursor.at = datetime.datetime.now(datetime.UTC)
+    async with database.session() as session:
+        await session.merge(cursor)
+        await session.commit()
+
+
+async def save_directory_audit(rows: Sequence[DirectoryAudit]) -> None:
+    if not rows:
+        return
+    async with database.session() as session:
+        session.add_all(rows)
+        await session.commit()
+
+
+async def get_directory_audit_row(row_id: int) -> DirectoryAudit | None:
+    async with database.session() as session:
+        return await session.get(DirectoryAudit, row_id)
+
+
+async def get_later_directory_audit_row(row: DirectoryAudit) -> DirectoryAudit | None:
+    """A change logged after `row` to the same person in the same attribute of the same entry, where there
+    is one: what LDAP holds of them now follows that one, not `row`. Only one made round the roster: one the
+    directory made itself is no change to settle, and an undo it overtook is one LDAP already has."""
+    async with database.session() as session:
+        statement = (
+            sqlmodel.select(DirectoryAudit)
+            .where(
+                col(DirectoryAudit.id) > row.id,
+                col(DirectoryAudit.entry) == row.entry,
+                col(DirectoryAudit.attribute) == row.attribute,
+                col(DirectoryAudit.value) == row.value,
+                col(DirectoryAudit.unexpected).is_(True),
+            )
+            .order_by(col(DirectoryAudit.id))
+            .limit(1)
+        )
+        return (await session.execute(statement)).scalars().first()
+
+
+async def save_directory_audit_settlement(row: DirectoryAudit) -> bool:
+    """How one unexpected change was settled, by whom and when - the row's settlement and nothing else.
+    False where the row was settled already: the first settlement stands."""
+    async with database.session() as session:
+        result = await session.execute(
+            sqlmodel.update(DirectoryAudit)
+            .where(col(DirectoryAudit.id) == row.id, col(DirectoryAudit.settled_how).is_(None))
+            .values(settled_how=row.settled_how, settled_by=row.settled_by, settled_at=row.settled_at)
+        )
+        await session.commit()
+        # an UPDATE always gets a cursor back
+        return cast("CursorResult[Any]", result).rowcount == 1
+
+
+async def get_directory_audit(limit: int, *, unexpected: bool = False) -> Sequence[DirectoryAudit]:
+    """The newest rows of the directory's audit log, newest first; with `unexpected`, only the changes
+    somebody else made to a group the directory writes that are not settled yet."""
+    async with database.session() as session:
+        statement = sqlmodel.select(DirectoryAudit)
+        if unexpected:
+            statement = statement.where(col(DirectoryAudit.unexpected), col(DirectoryAudit.settled_how).is_(None))
+        statement = statement.order_by(col(DirectoryAudit.id).desc()).limit(limit)
+        return (await session.execute(statement)).scalars().all()

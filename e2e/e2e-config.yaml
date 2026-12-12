@@ -11,3 +11,10 @@ server:
 
 logging:
   file: state-e2e/directory.log
+
+# required, and nothing answers either: the pages the suite reads ask neither, and the roles come from the test
+# login (`DIRECTORY_E2E`). Port 1 on loopback refuses every connection.
+agenda:
+  url: http://127.0.0.1:1
+roster:
+  url: http://127.0.0.1:1

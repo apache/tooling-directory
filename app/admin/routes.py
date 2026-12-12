@@ -31,6 +31,7 @@ import sqlalchemy
 
 from app import config, db
 from app.db.models import DBBase
+from app.directory import roles
 
 from . import ADMIN
 
@@ -63,16 +64,21 @@ async def server_status() -> str:
             ("Database", str(db.db_path())),
             ("Database revision", await _database_revision() or "none"),
             ("Outgoing mail", app_config.smtp.host if app_config.smtp is not None else "none - no smtp block"),
-            ("Secretary", f"{len(app_config.roles.secretary)} configured"),
+            ("LDAP", "configured" if app_config.is_ldap_configured() else "none - no ldap block"),
+            ("Roster", app_config.roster.url),
+            ("Secretary", f"{roles.secretaries_read()} read from the roster"),
         ],
     )
 
 
-BROWSABLE: Final[dict[str, tuple[str, ...]]] = {}
+BROWSABLE: Final[dict[str, tuple[str, ...]]] = {
+    # not `detail`, which says why a change of the roster's failed, and can name the uid it was for
+    "rostercursor": ("consumer", "applied_through", "stopped_at", "at"),
+}
 """Each table an admin may browse, with the columns shown. Name no column holding personal data: a
 name, an address, anything from a document."""
 
-NOT_BROWSABLE: Final[frozenset[str]] = frozenset()
+NOT_BROWSABLE: Final[frozenset[str]] = frozenset({"directoryaudit"})
 """The tables deliberately kept out of the browser, because what they hold is the Secretary's."""
 
 

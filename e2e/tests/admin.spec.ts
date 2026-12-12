@@ -12,7 +12,9 @@ test('an admin reaches the server status from the header and browses the databas
 
   await page.getByRole('link', { name: 'Browse the database' }).click();
   await expect(page).toHaveURL(/\/admin\/data$/);
-  await expect(page.getByTestId('no-tables')).toBeVisible();
+  // the directory's place in the roster's changes; its audit log names people, and is not browsed
+  await expect(page.getByRole('navigation', { name: 'Tables' }).getByRole('link', { name: 'rostercursor' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'directoryaudit' })).toHaveCount(0);
 
   await page.screenshot({ path: 'screenshots/admin-data.png', fullPage: true });
 });

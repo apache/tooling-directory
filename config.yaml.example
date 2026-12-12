@@ -30,11 +30,30 @@ logging:
   debug: false                                  # default: false (must be bool or list[str])
   file: ./state/directory.log           # default: "directory.log"
 
-# Who holds which role. A stand-in until role answers come from the library that the
-# services share (apache/tooling-migration, target-architecture.md).
-# Put your own uid in one of these to see the tool as that role.
-roles:
-  secretary: []                                 # default: []
+# Where BAT core and the roster answer: required, there is no default. The directory reads the
+# roster's change log, record and bodies at roster.url, and checks a JWT each one signs against the
+# keys published at its url. Plain http only to a loopback address (127.0.0.1, [::1]).
+agenda:
+  url: https://localhost:4400                   # required
+roster:
+  url: https://localhost:4400                   # required: BAT runs the roster until it moves out
+  # set together with the roster's own roster.of_record
+  of_record: false                              # default: false
+
+# LDAP, which the directory reads and writes. Leave the block out and it reads nothing: a dev instance
+# needs no LDAP. Who holds a role comes from it - admins are the members of cn=infrastructure-root and
+# cn=tooling - and from the roster - the Secretaries.
+# ldap:
+#   uri: ldaps://ldap-eu.apache.org:636         # required if this block is present
+#   binddn: cn=...,ou=users,ou=services,dc=apache,dc=org
+#   bindpw: ...
+
+# The ASF's pubsub, where the directory hears the roster's changes and LDAP's. Without it, it catches up
+# on the roster's changes every hour.
+# pubsub:
+#   url: https://pubsub.apache.org:2070         # required if this block is present
+#   user: ...
+#   passwd: ...
 
 # Where outgoing mail goes. Leave the whole block out and no mail is sent - which is what any
 # instance that is not the real one wants. There is no default host, so a checkout that says

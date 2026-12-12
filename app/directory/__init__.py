@@ -1,0 +1,155 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+"""The directory service: what the roster says about the Foundation's people, carried into LDAP.
+
+It reads two things of the roster, over HTTP (`app.roster.client`): its changes, and its record, which it squares
+cn=pmc-chairs with. BAT reads what it keeps through its routes: its own place in the roster's changes
+(`RosterCursor`), its audit log of LDAP (`audit`) and its daily comparison, which BAT's /admin/server-status asks
+of `GET /api/directory/status`.
+
+It is also who BAT asks who a uid is (`people`), and it reads LDAP again on each of LDAP's change events, logging
+what somebody else changed (`on_ldap_event`, which `app.tasks` listens with). Once a day it compares the groups it
+writes with the roster (`drift`). Its routes are in `app.directory.api`.
+
+A notification only wakes it. What it does is catch up: every change after its place, in the order
+the roster made them. A change that fails stops the catch-up and is tried again at the next, with every
+later one waiting behind it - a member added and then removed must reach LDAP in that order. See
+docs/directory.md.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any, Final
+
+from asfauthz.service_identity import DIRECTORY, acting_as
+
+from app import config
+from app.directory import audit, drift, service, write
+from app.loop_lock import LoopLock
+from app.roster import client as roster_client
+
+_LOGGER: Final[logging.Logger] = logging.getLogger(__name__)
+
+CONSUMER: Final[str] = "directory"
+
+_LOCK: Final = LoopLock()
+"""One catch-up at a time: a notification arriving mid-way would otherwise apply the same change
+twice, concurrently."""
+
+
+NO_PLACE: Final = (
+    "no place in the roster's changes: the database is not a copy of BAT's directory.db (apache/tooling-migration#8)"
+)
+"""Why a directory with LDAP and a new database applies nothing (`find_its_place`)."""
+
+_UNPLACED: list[bool] = [False]
+
+
+def idle() -> str | None:
+    """Why this service applies nothing at all, or None where it catches up."""
+    if _UNPLACED[0]:
+        return NO_PLACE
+    if not config.get().is_ldap_configured() and not config.get().base.dev_mode:
+        return "no LDAP configured"
+    return None
+
+
+async def find_its_place() -> None:
+    """At startup: a directory with LDAP and no place in the roster's changes started from a database of its own,
+    and not from BAT's copy - it would carry every change the roster ever made into LDAP again, from the first. It
+    applies nothing until its place is there (`idle`), restored from BAT's database or set by hand."""
+    _UNPLACED[0] = config.get().is_ldap_configured() and not await service.has_roster_cursor(CONSUMER)
+    if _UNPLACED[0]:
+        _LOGGER.error("directory: %s", NO_PLACE)
+
+
+@acting_as(DIRECTORY)
+async def catch_up() -> None:
+    """Carry every change the roster made since this service's place into LDAP, in order, read as the
+    roster's API answers them (`app.roster.client.changes`), until a read comes back empty: a read shorter
+    than the client asked for is not the end, since the server may cap a read lower."""
+    if idle() is not None:
+        # not a failure to record: nothing was tried, and the log keeps it for when there is one
+        _LOGGER.warning("directory: no LDAP is configured, leaving the roster's changes unapplied")
+        return
+
+    async with _LOCK:
+        cursor = await service.get_roster_cursor(CONSUMER)
+        while changes := await roster_client.changes(after=cursor.applied_through):
+            for change in changes:
+                failure = await _carried_out(change)
+                if failure is not None:
+                    cursor.stopped_at, cursor.detail = change.id, failure
+                    await service.save_roster_cursor(cursor)
+                    _LOGGER.warning("directory: stopped at roster change %s: %s", change.id, failure)
+                    return
+                cursor.applied_through, cursor.stopped_at, cursor.detail = change.id, None, None
+                await service.save_roster_cursor(cursor)
+
+
+@acting_as(DIRECTORY)
+async def reread() -> None:
+    """Read every account and every group the directory writes again, logging what changed unannounced:
+    at startup, after a gap in LDAP's events, and once a day. Nothing to read without LDAP."""
+    if not config.get().is_ldap_configured():
+        return
+    try:
+        logged = await audit.reread()
+    except Exception:
+        # the audit is a record of LDAP, not a condition of serving: the roster reads LDAP itself
+        _LOGGER.exception("directory: could not read LDAP again")
+        return
+    if logged:
+        _LOGGER.warning("directory: %d changes in LDAP since it was last read", logged)
+
+
+@acting_as(DIRECTORY)
+async def on_ldap_event(event: dict[str, Any]) -> None:
+    """One of LDAP's change events, as pubsub hands it over (`app.tasks`): read the entry
+    its `dn` names again and log what changed (`audit.observe`) - or, where that fails, everything again."""
+    dn = event.get("dn")
+    try:
+        await audit.observe(dn)
+    except Exception:
+        _LOGGER.exception("directory: could not read %s again", dn)
+        # everything again, or the account the event named stays as it was until the 02:00 reading
+        # (`data_bundle.reload_roster`)
+        await reread()
+
+
+@acting_as(DIRECTORY)
+async def check() -> None:
+    """Once a day: read LDAP again, and compare the groups the directory writes with the roster."""
+    if not config.get().is_ldap_configured():
+        return
+    await reread()
+    await drift.compare()
+
+
+async def _carried_out(change: roster_client.Change) -> str | None:
+    """Why this change could not be carried out, or None where it was - or deliberately was not."""
+    if config.get().base.dev_mode:
+        # there is no directory but the production one to write to
+        return None
+    try:
+        await write.carry_out(change)
+    except Exception as ex:
+        _LOGGER.exception("directory: roster change %s was not carried out", change.id)
+        return f"{type(ex).__name__}: {ex}"
+    return None

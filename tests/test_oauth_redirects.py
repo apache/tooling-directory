@@ -26,8 +26,7 @@ import urllib.parse
 
 import asfquart.generics
 import pytest
-
-from app.oauth_endpoint import same_site_path
+from asfauthz.quart.oauth_endpoint import same_site_path
 
 TARGETS = [
     ("https://evil.example/", "/"),
@@ -82,7 +81,7 @@ async def test_a_logout_ends_the_session_and_stays_on_this_site(authenticated_cl
     assert response.headers["Location"] == followed
     # asfquart tells the browser to drop what it kept for the session; the redirect must not lose that
     assert response.headers.get("Clear-Site-Data") == '"cache", "cookies", "storage"'
-    assert (await client.get("/api/me")).status_code == 401, "still signed in"
+    assert (await client.get("/api/me")).status_code == 403, "still signed in"
 
 
 @pytest.mark.parametrize(("target", "followed"), TARGETS)

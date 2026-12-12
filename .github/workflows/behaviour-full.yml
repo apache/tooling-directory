@@ -100,6 +100,12 @@ jobs:
         with:
           python-version-file: .python-version
 
+      - name: Install the headers bonsai builds against, for LDAP
+        if: steps.run.outputs.value == 'true'
+        uses: ./.github/actions/apt-install
+        with:
+          packages: libldap2-dev libsasl2-dev
+
       - name: Install uv
         if: steps.run.outputs.value == 'true'
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0

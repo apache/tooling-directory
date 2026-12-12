@@ -1,0 +1,120 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+"""What the directory does besides answering a request: the hourly catch-up on the roster's changes and the daily
+check, the two pubsub topics it hears - the roster's changes and LDAP's - and its first reading of LDAP and of the
+roles once it serves (`setup`).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from typing import TYPE_CHECKING, Final
+
+import quart_tasks
+from asfauthz.quart import optional
+from asfauthz.quart.service_http import RefusedError, UnavailableError
+
+from app import directory, pubsub
+from app.directory import roles
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
+    from asfquart.base import QuartApp
+
+    from app.config import AppConfig
+
+_LOGGER: Final = logging.getLogger(__name__)
+
+TASKS: Final = quart_tasks.QuartTasks()
+
+
+@TASKS.cron("30 * * * *")
+async def catch_up_and_read_the_roles_again() -> None:
+    """Every hour: catch up on the roster's changes, for the notification that never arrived. And read the admins
+    and the Secretaries again, whatever the catch-up met."""
+    try:
+        await directory.catch_up()
+    except (RefusedError, UnavailableError) as ex:
+        level = logging.ERROR if isinstance(ex, RefusedError) else logging.WARNING
+        _LOGGER.log(level, "the directory could not catch up on the roster's changes: %s: %s", type(ex).__name__, ex)
+    finally:
+        await roles.refresh()
+
+
+def _then[**P](
+    heard: Callable[P, Awaitable[None]], read_again: Callable[[], Awaitable[None]]
+) -> Callable[P, Awaitable[None]]:
+    """`heard`, and then the roles it may have changed read again (`read_again`), whatever it met."""
+
+    async def and_the_roles(*args: P.args, **kwargs: P.kwargs) -> None:
+        try:
+            await heard(*args, **kwargs)
+        finally:
+            await read_again()
+
+    return and_the_roles
+
+
+@TASKS.cron("45 3 * * *")
+async def check_the_directory_against_the_roster() -> None:
+    """Once a day: read LDAP again and compare it with the roster."""
+    await directory.check()
+
+
+def _listeners(app_config: AppConfig) -> list[pubsub.PubSubListener]:
+    """The roster's topic, for its changes - the log moved, and the directory reads it after its place - and LDAP's,
+    for an entry changed round the directory; none without pubsub. A change to the roster may be a new Secretary,
+    and one to LDAP may be to `cn=tooling` or `cn=infrastructure-root`."""
+    if not app_config.is_pubsub_configured():
+        return []
+    server = optional.unwrap(app_config.pubsub)
+    return [
+        pubsub.PubSubListener(
+            directory.CONSUMER, server, "roster", None, _then(directory.catch_up, roles.refresh_secretaries)
+        ),
+        pubsub.PubSubListener(
+            "directory: LDAP",
+            server,
+            "ldap",
+            _then(directory.on_ldap_event, roles.refresh_admins),
+            _then(directory.reread, roles.refresh_admins),
+        ),
+    ]
+
+
+def setup(quart_app: QuartApp, app_config: AppConfig, test_environment: bool) -> None:
+    """The tasks, unless under test, which runs each itself; and once the app serves, the first reading and the
+    listeners."""
+    if not test_environment:
+        TASKS.init_app(quart_app)
+
+    async def read() -> None:
+        await asyncio.gather(directory.reread(), roles.refresh())
+
+    @quart_app.before_serving
+    async def read_and_listen() -> None:
+        # its own database alone, which the app has opened by now: before anything could catch up
+        await directory.find_its_place()
+        # Read once the app serves, and not before: the roster and BAT core check the JWT of a request the directory
+        # makes against the keys it serves, which it cannot serve while this hook holds the startup. Until LDAP is
+        # read its routes answer 503 (`people.NotReadError`), and until the roles are, a check refuses.
+        quart_app.add_runner(read, name=f"READ:{quart_app.app_id}")
+        for listener in _listeners(app_config):
+            quart_app.add_runner(listener.start, name=f"PUBSUB_LISTEN:{listener.name}:{quart_app.app_id}")

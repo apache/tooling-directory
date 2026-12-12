@@ -22,6 +22,7 @@ from alembic import context
 from alembic.script import ScriptDirectory
 from sqlalchemy import engine_from_config, pool
 
+import app.directory.tables  # noqa: F401 - the directory's tables, on the same metadata
 from app.db.models import *  # every model, so autogenerate sees each table
 
 # this is the Alembic Config object, which provides

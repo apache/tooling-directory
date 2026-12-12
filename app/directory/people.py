@@ -1,0 +1,322 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+"""Who a uid is: the directory's answer, read from LDAP and kept in memory.
+
+Everything else asks here rather than reading LDAP itself - BAT's roster for every account's name and
+addresses, a route for a group's members. The people are read whole once, and after that one at a
+time as LDAP's change events name them (`refresh_person`); a full read again catches up on whatever
+an event missed. Until the first read nobody is known, and `known` says so rather than answering an
+empty directory. Without LDAP configured there is nothing to read and nobody to know, which is an
+answer: tests and an instance in development run that way.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import datetime
+import logging
+from typing import TYPE_CHECKING, Final
+
+import bonsai
+from asfauthz.quart.service_http import UnavailableError
+
+from app import config
+from app.directory import ldap
+from app.loop_lock import LoopLock
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+
+_LOGGER: Final[logging.Logger] = logging.getLogger(__name__)
+
+
+class NotReadError(UnavailableError):
+    """LDAP is configured and has not been read yet: nobody can be said to be unknown. The route answers it
+    503, so it is the shared `UnavailableError`: a caller that gets past a directory that does not answer
+    gets past this one too, whichever way it asked."""
+
+
+@dataclasses.dataclass(frozen=True)
+class Person:
+    """An account as the directory knows it: the uid, the public name LDAP has, and the addresses."""
+
+    uid: str
+    name: str | None
+    mail: tuple[str, ...]
+
+    def as_dict(self) -> dict[str, object]:
+        return {"uid": self.uid, "name": self.name, "mail": list(self.mail)}
+
+
+@dataclasses.dataclass(frozen=True)
+class Changed:
+    """A person as they were and as they are now; None for one who did not exist, or no longer does."""
+
+    uid: str
+    before: Person | None
+    after: Person | None
+
+
+@dataclasses.dataclass
+class _Cache:
+    people: dict[str, Person] | None = None
+    """Every account by uid, or None before the first read."""
+    created: dict[str, datetime.date] = dataclasses.field(default_factory=dict)
+    """The day LDAP created each account, by uid, for every account whose entry says. Read with `people`,
+    and kept beside it rather than in `Person`, which is what `GET /api/directory/people` serves."""
+    read_at: datetime.datetime | None = None
+    """When the last reading of every account that succeeded began, in UTC; None before the first."""
+
+
+_CACHE: Final = _Cache()
+
+_LOCK: Final = LoopLock()
+"""One reading of LDAP at a time: a full read finishing after a newer reading of one account would put
+the older back."""
+
+
+def _configured() -> bool:
+    return config.get().is_ldap_configured()
+
+
+def known() -> Mapping[str, Person]:
+    """Every account by uid. Raises `NotReadError` while LDAP is configured and not read yet."""
+    if not _configured():
+        return {}
+    if _CACHE.people is None:
+        raise NotReadError("the directory has not read LDAP yet")
+    return _CACHE.people
+
+
+async def read() -> Mapping[str, Person]:
+    """Every account by uid, reading LDAP first where it has not been read yet."""
+    if _configured() and _CACHE.people is None:
+        await refresh()
+    return known()
+
+
+def find(uid: str) -> Person | None:
+    return known().get(uid)
+
+
+NOT_WHEN_MADE: Final = datetime.date(2009, 5, 19)
+"""A day LDAP gives as created to accounts that were not made on it (Whimsy corrects them in
+`override-dates.rb`)."""
+
+
+@dataclasses.dataclass(frozen=True)
+class AccountsCreated:
+    """Who got an account in a period, as one reading of every account in LDAP says."""
+
+    days: Mapping[str, datetime.date]
+    """Each account LDAP created in the period, by uid in uid order, with the day in UTC."""
+    undated: int
+    """How many accounts LDAP gives no readable creation date, made whenever: none of them is in `days`, so a
+    caller says that many may be missing rather than that nobody else arrived."""
+    as_of: datetime.datetime
+    """When the reading began, in UTC. A reading that failed since leaves this one, and its age, in place."""
+
+    def covers(self, _start: datetime.date | None, end: datetime.date) -> bool:
+        """Whether the reading spans a period that ends on `end`: only where `end` had ended, in UTC, before
+        the reading began. A period ending on the day of the reading or after it is not covered, since an
+        account made later that day is not in the reading."""
+        return end < self.as_of.date()
+
+
+def accounts_created(since: datetime.date, until: datetime.date) -> AccountsCreated | None:
+    """The accounts LDAP created from `since` to `until`, both days included, as the last reading of every
+    account has them; `AccountsCreated.covers` says whether that reading spans the period.
+
+    None where the directory cannot say who arrived: LDAP is not configured, or it gave no account a creation
+    date at all - a search that `createTimestamp` was not answered to, or a reading that found no account.
+    Raises `NotReadError` while LDAP is configured and not read yet, and `ValueError` where `since` is after
+    `until`.
+
+    An account LDAP dates `NOT_WHEN_MADE` is left out, and not counted as undated; apache/tooling-migration#40
+    is to give those accounts their days."""
+    if since > until:
+        raise ValueError(f"a period from {since} to {until} ends before it starts")
+    if not _configured():
+        return None
+    if _CACHE.people is None or _CACHE.read_at is None:
+        raise NotReadError("the directory has not read LDAP yet")
+    if not _CACHE.created:
+        return None
+    return AccountsCreated(
+        days={
+            uid: day for uid, day in sorted(_CACHE.created.items()) if since <= day <= until and day != NOT_WHEN_MADE
+        },
+        undated=len(_CACHE.people.keys() - _CACHE.created.keys()),
+        as_of=_CACHE.read_at,
+    )
+
+
+def _changes(before: Mapping[str, Person], after: Mapping[str, Person]) -> list[Changed]:
+    return [
+        Changed(uid, before.get(uid), after.get(uid))
+        for uid in sorted(before.keys() | after.keys())
+        if before.get(uid) != after.get(uid)
+    ]
+
+
+async def refresh() -> list[Changed]:
+    """Read every account again, and answer who changed since the last read - nobody, on the first."""
+    if not _configured():
+        return []
+    async with _LOCK:
+        started = datetime.datetime.now(datetime.UTC)
+        accounts = await ldap.retrieve_all_people()
+        read = {person.uid: person for person, _ in accounts}
+        previous, _CACHE.people = _CACHE.people, read
+        _CACHE.created = {person.uid: day for person, day in accounts if day is not None}
+        _CACHE.read_at = started
+    _LOGGER.info("directory: read %d people", len(read))
+    return [] if previous is None else _changes(previous, read)
+
+
+async def refresh_person(uid: str) -> Changed | None:
+    """Read one account again, as an LDAP change event names it, and answer how it changed. Before the
+    first full read there is nothing to compare with, and the event is left to that read."""
+    if not _configured():
+        return None
+    async with _LOCK:
+        people = _CACHE.people
+        if people is None:
+            return None
+        async with ldap.connect() as conn:
+            entry = await ldap.People.find_one(f"uid={ldap.escaped(uid)}", conn)
+        after = entry.person() if entry is not None else None
+        created = entry.created() if entry is not None and after is not None else None
+        # LDAP matches a uid whatever its case, and an event may name it in another case than it is kept under
+        uid = after.uid if after is not None else next((held for held in people if held.lower() == uid.lower()), uid)
+        # new mappings rather than changes to the ones a reader may be walking
+        if _CACHE.created.get(uid) != created:
+            _CACHE.created = _with(_CACHE.created, uid, created)
+        before = people.get(uid)
+        if before == after:
+            return None
+        _CACHE.people = _with(people, uid, after)
+        return Changed(uid, before, after)
+
+
+def _with[T](mapping: Mapping[str, T], uid: str, value: T | None) -> dict[str, T]:
+    """`mapping` with `uid` holding `value`, or without `uid` where `value` is None."""
+    return {u: v for u, v in mapping.items() if u != uid} | ({uid: value} if value is not None else {})
+
+
+ADMIN_GROUPS: Final[tuple[str, ...]] = ("infrastructure-root", "tooling")
+"""The LDAP service groups whose members are admins: of BAT, and of the directory where it runs alone
+(`app.directory.roles`)."""
+
+ASKED_SERVICES: Final[tuple[str, ...]] = ("board", *ADMIN_GROUPS)
+"""The service groups whose members the directory answers (`group_members`): the ones BAT core asks for, to
+seat the board's directors and BAT's admins. No reader is served them (`ROSTER_SERVICES`)."""
+
+
+def asked_service(group: str) -> str:
+    """`group`, where it is one of the service groups the directory answers the members of (`ASKED_SERVICES`);
+    `ValueError` for any other."""
+    if group not in ASKED_SERVICES:
+        raise ValueError(f"the directory answers the members of {', '.join(ASKED_SERVICES)}, not of {group!r}")
+    return group
+
+
+async def group_members(group: str) -> Sequence[str]:
+    """The uids in one of the service groups BAT core asks for (`asked_service`), and `UnavailableError` where
+    there is no LDAP or no such group in it."""
+    asked_service(group)
+    if not _configured():
+        raise UnavailableError("no LDAP is configured")
+    try:
+        async with ldap.connect() as conn:
+            found = await ldap.Service.find_one(f"cn={ldap.escaped(group)}", conn)
+    except (bonsai.LDAPError, OSError) as ex:
+        _LOGGER.error("directory: cannot read the members of service group %s: %s", group, ex)
+        raise UnavailableError("LDAP cannot be read just now") from ex
+    if found is None:
+        raise UnavailableError(f"LDAP has no service group '{group}'")
+    return found.member_uids
+
+
+async def project_members(cn: str) -> Sequence[str] | None:
+    """The uids in a project group, a podling's included; None where there is no such group, and
+    `UnavailableError` where there is no LDAP or it cannot be read."""
+    if not _configured():
+        raise UnavailableError("no LDAP is configured")
+    try:
+        async with ldap.connect() as conn:
+            group = await ldap.Project.find_one(f"cn={ldap.escaped(cn)}", conn)
+    except (bonsai.LDAPError, OSError) as ex:
+        _LOGGER.error("directory: cannot read the members of project group %s: %s", cn, ex)
+        raise UnavailableError("LDAP cannot be read just now") from ex
+    return None if group is None else group.member_uids
+
+
+ROSTER_SERVICES: Final[tuple[str, ...]] = ("board", "pmc-chairs")
+"""The service groups the directory squares with the roster, and so the only ones it answers for one
+account: the rest of ou=groups,ou=services - cn=infrastructure-root among them - are not served to a
+reader by anything in BAT, and BAT's own credentials are what would read them."""
+
+
+@dataclasses.dataclass(frozen=True)
+class Groups:
+    """The LDAP groups an account is in: each project group by cn, with whether the account is among its
+    owners, and of the service groups only those in `ROSTER_SERVICES`."""
+
+    uid: str
+    projects: tuple[tuple[str, bool], ...]
+    services: tuple[str, ...]
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "uid": self.uid,
+            "projects": [{"cn": cn, "owner": owner} for cn, owner in self.projects],
+            "services": list(self.services),
+        }
+
+
+def _cn(entry: Mapping[str, Sequence[object]]) -> str | None:
+    value = entry.get("cn")
+    return str(value[0]) if value else None
+
+
+async def groups_of(uid: str) -> Groups:
+    """The groups `uid` is in, each in cn order, read from LDAP as asked: unlike the accounts, nothing
+    keeps them in memory. The service groups are asked for by name, and held to the names again after."""
+    dn = f"uid={ldap.escaped(uid)},{ldap.People.base()}"
+    named = "".join(f"(cn={cn})" for cn in ROSTER_SERVICES)
+    async with ldap.connect() as conn:
+        projects = await conn.search(ldap.Project.base(), f"(|(member={dn})(owner={dn}))", ["cn", "owner"])
+        services = await conn.search(ldap.Service.base(), f"(&(member={dn})(|{named}))", ["cn"])
+    owns = {
+        cn: any(ldap.uid_of(str(owner)) == uid for owner in entry.get("owner") or [])
+        for entry in projects
+        if (cn := _cn(entry)) is not None
+    }
+    return Groups(
+        uid=uid,
+        projects=tuple(sorted(owns.items())),
+        services=tuple(sorted(cn for entry in services if (cn := _cn(entry)) in ROSTER_SERVICES)),
+    )
+
+
+def forget() -> None:
+    """Drop what was read, as a restart would. For tests."""
+    _CACHE.people = None
+    _CACHE.created = {}
+    _CACHE.read_at = None
