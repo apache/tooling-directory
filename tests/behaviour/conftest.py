@@ -70,7 +70,9 @@ def pinned(monkeypatch: pytest.MonkeyPatch) -> Any:
 @pytest.fixture
 def app(pinned: None, app: Any) -> Any:
     """The suite's app, built after the pins rather than before them, and so after startup began to be
-    noted (`pinned`): building it, the migration check and the readers signing in are all `startup`."""
+    noted (`pinned`): building it, the migration check and the readers signing in are all `startup`. Its
+    signing key is put in place before it starts, so that nothing has made one of its own yet."""
+    world.pin_the_service_key()
     return app
 
 
