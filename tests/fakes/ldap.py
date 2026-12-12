@@ -209,7 +209,7 @@ class Server:
 
 
 class _Connection:
-    """What `ldap.connect` yields, answering as `ldap.Connection` does."""
+    """What `ldap.connect` yields, answering as `ldap.Connection` does - a write refused in dev mode included."""
 
     def __init__(self, server: Server) -> None:
         self._server = server
@@ -218,10 +218,18 @@ class _Connection:
         return self._server.search(base, filter_exp, attrlist)
 
     async def add(self, entry: bonsai.LDAPEntry) -> None:
+        _guarded("add", entry)
         self._server.add(entry)
 
     async def modify(self, entry: bonsai.LDAPEntry) -> None:
+        _guarded("modify", entry)
         self._server.modify(entry)
+
+
+def _guarded(operation: str, entry: bonsai.LDAPEntry) -> None:
+    from app.directory import ldap
+
+    ldap._refused_in_dev_mode(operation, entry.dn)
 
 
 def connector(server: Server) -> Any:

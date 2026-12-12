@@ -134,8 +134,19 @@ class _ReadableConnection(AIOLDAPConnection):
             self._stop_waiting()
 
 
+class NotWrittenError(RuntimeError):
+    """A write refused because the instance runs in `dev_mode`: the only LDAP there is to write to is the
+    Foundation's, which a dev instance reads and never changes."""
+
+
+def _refused_in_dev_mode(operation: str, dn: object) -> None:
+    if config.get().base.dev_mode:
+        raise NotWrittenError(f"dev mode writes no LDAP: {operation} of {dn} not sent")
+
+
 class Connection:
-    """An open LDAP connection, every operation on it bounded by `TIMEOUT_SECONDS`, one at a time."""
+    """An open LDAP connection, every operation on it bounded by `TIMEOUT_SECONDS`, one at a time. Every write the
+    directory makes goes through `add` and `modify` here, which refuse it in `dev_mode`."""
 
     def __init__(self, conn: _ReadableConnection) -> None:
         self._conn = conn
@@ -148,10 +159,12 @@ class Connection:
             )
 
     async def add(self, entry: LDAPEntry) -> Any:
+        _refused_in_dev_mode("add", entry.dn)
         async with self._one_at_a_time:
             return await self._conn.add(entry, timeout=TIMEOUT_SECONDS)
 
     async def modify(self, entry: LDAPEntry) -> Any:
+        _refused_in_dev_mode("modify", entry.dn)
         async with self._one_at_a_time:
             return await entry.modify(timeout=TIMEOUT_SECONDS)
 

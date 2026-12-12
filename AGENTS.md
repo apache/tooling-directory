@@ -42,7 +42,9 @@ feature.
   that log names people:
   - **The bind's credentials** are `ldap.binddn` and `ldap.bindpw` in config.yaml,
     which Puppet writes. Nothing logs or answers them, and no test uses a real one:
-    tests bind to the LDAP stand-in in memory (`tests/fakes/ldap.py`).
+    tests bind to the LDAP stand-in in memory (`tests/fakes/ldap.py`). An instance in
+    `dev_mode` reads the Foundation's LDAP and writes nothing to it: every write goes
+    through `app.directory.ldap.Connection`, which refuses it there.
   - **The audit log** (`directoryaudit`, `app/directory/audit.py`) records a uid for
     a change to a group, and the name or the address before and after for a change
     to an account. Only the routes behind SECRETARY or ADMIN read it

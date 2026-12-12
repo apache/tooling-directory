@@ -29,7 +29,7 @@ import sys
 import tempfile
 import time
 import types
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 import bonsai
 import pytest
@@ -116,7 +116,8 @@ def _start_directory(mode: str) -> Iterator[int]:
 
 def _point_ldap_at(monkeypatch: pytest.MonkeyPatch, port: int) -> None:
     directory = config.LDAPConfig(uri=f"ldap://127.0.0.1:{port}", binddn="cn=test", bindpw="secret")
-    monkeypatch.setattr(config, "get", lambda: types.SimpleNamespace(ldap=directory))
+    configured = types.SimpleNamespace(ldap=directory, base=types.SimpleNamespace(dev_mode=False))
+    monkeypatch.setattr(config, "get", lambda: configured)
 
 
 @pytest.fixture
@@ -518,3 +519,40 @@ def test_each_form_of_generalized_time_a_server_may_write_is_read(
 )
 def test_a_time_without_minutes_seconds_or_zone_is_no_day_rather_than_a_guess(written: str) -> None:
     assert _account(uid="jane", createTimestamp=written).created() is None
+
+
+class _Written:
+    """bonsai's connection, recording each write it is asked to send."""
+
+    def __init__(self) -> None:
+        self.sent: list[str] = []
+
+    async def add(self, entry: Any, timeout: float) -> None:
+        self.sent.append(f"add {entry.dn}")
+
+
+@pytest.mark.parametrize("operation", ["add", "modify"])
+@pytest.mark.parametrize("dev_mode", [True, False])
+async def test_dev_mode_sends_no_write_to_ldap_and_otherwise_each_is_sent(monkeypatch, operation, dev_mode) -> None:
+    """The only LDAP a dev instance has is the Foundation's: every write the directory makes goes through
+    `Connection`, which refuses it there - an undo of the audit page as much as a change of the roster's."""
+    configured = types.SimpleNamespace(base=types.SimpleNamespace(dev_mode=dev_mode))
+    monkeypatch.setattr(config, "get", lambda: configured)
+    written = _Written()
+    entry = bonsai.LDAPEntry("cn=arbustum,ou=project,ou=groups,dc=apache,dc=org")
+    modified: list[str] = []
+
+    async def modify(timeout: float) -> None:
+        modified.append(str(entry.dn))
+
+    monkeypatch.setattr(entry, "modify", modify, raising=False)
+    connection = ldap.Connection(cast("Any", written))
+
+    if dev_mode:
+        with pytest.raises(ldap.NotWrittenError, match="dev mode writes no LDAP"):
+            await getattr(connection, operation)(entry)
+    else:
+        await getattr(connection, operation)(entry)
+
+    sent = [f"add {entry.dn}"] if operation == "add" else [str(entry.dn)]
+    assert written.sent + modified == ([] if dev_mode else sent)
