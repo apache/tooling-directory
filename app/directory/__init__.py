@@ -145,7 +145,8 @@ async def check() -> None:
 async def _carried_out(change: roster_client.Change) -> str | None:
     """Why this change could not be carried out, or None where it was - or deliberately was not."""
     if config.get().base.dev_mode:
-        # there is no directory but the production one to write to
+        # there is no directory but the production one to write to, which `ldap.Connection` refuses in dev mode:
+        # not tried, so that it is not taken for a failure every later change waits behind
         return None
     try:
         await write.carry_out(change)
