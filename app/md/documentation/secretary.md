@@ -14,7 +14,7 @@ with no name in LDAP is shown by uid.
   back as it was, after asking; the directory refuses where the roster holds the group
   as the change left it, since its next write would undo the undo. *Keep* lets the
   change stand, while committee-info is put right by hand, say, and touches nothing.
-  Each change stays listed until somebody settles it.
+  Each change stays listed until somebody settles it, the latest 200 at most.
 - **Compared with the roster** is what LDAP held against the roster when they were last
   compared, every night at 03:45 UTC. It reports and changes nothing.
 - **Every change** is the audit log: each change the directory made to LDAP, and each

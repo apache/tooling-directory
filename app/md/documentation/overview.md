@@ -14,5 +14,6 @@ can search for a person by Apache ID or name under *People* (at least two letter
 and accents do not matter; at most 50 results), and read their page: their name, their
 apache.org address and any other LDAP holds, their project groups and which of them
 they own, whether they are in `cn=board` or `cn=pmc-chairs`, and their membership as
-BAT records it. A person, and the Secretary, also get a link to their BAT profile. Who
-else may read or change the directory is still to be decided.
+BAT records it. A person, and the Secretary, also get a link to their BAT profile,
+where the instance knows BAT's address. Who else may read or change the directory is
+still to be decided.

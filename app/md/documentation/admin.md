@@ -16,8 +16,9 @@ browse, and only the columns listed for each.
 
 ## Server status
 
-*Server status*, below it in the sidebar, says when the instance started, which
-database and migration it runs on, whether outgoing mail and LDAP are configured, which
-roster it follows, how far the directory has got through the roster's changes, how many
-accounts, admins and Secretaries it last read and when, how its pubsub listeners are
-doing, and when the daily check last ran. It counts people, and never names them.
+*Server status*, below it in the sidebar, says when the instance started, its Python
+version, whether it is in dev mode, which database and migration it runs on, whether
+outgoing mail and LDAP are configured, which roster it follows, how far the directory
+has got through the roster's changes, how many accounts, admins and Secretaries it last
+read and when, how its pubsub listeners are doing, and when the daily check last ran. It
+counts people, and never names them.
