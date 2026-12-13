@@ -32,6 +32,13 @@ group('a change to LDAP, in a sentence', () => {
       'name changed from Jess Orn to Jessica Orn'
     );
   });
+
+  it('says any other change as its attribute, what happened and the value', () => {
+    expect(describe(row({ attribute: 'mail', change: 'added', value: 'jorn@example.org' }))).toBe(
+      'mail added jorn@example.org'
+    );
+    expect(describe(row({ attribute: 'mail', change: 'removed', value: null }))).toBe('mail removed');
+  });
 });
 
 group('the entry and who changed it', () => {

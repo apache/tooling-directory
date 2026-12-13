@@ -68,6 +68,8 @@ def test_the_example_config_loads():
 def test_bat_is_linked_at_its_public_url_only_over_https():
     """Where readers reach BAT, apart from where the directory asks it, which may be a loopback address."""
     assert config.AgendaConfig(url="http://127.0.0.1:8080").public_url is None
+    # `public_url:` with nothing after it, which YAML reads as null
+    assert config.AgendaConfig(url="http://127.0.0.1:8080", public_url=None).public_url is None
     assert config.AgendaConfig(url="http://127.0.0.1:8080", public_url="https://agenda.apache.org/").public_url == (
         "https://agenda.apache.org"
     )

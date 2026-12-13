@@ -1,9 +1,23 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { everyName, noNames } from '@/js/libs/names';
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
 describe('everyName', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("asks the directory's every account, as json", async () => {
+    const fetching = vi.fn(async () => json([]));
+    vi.stubGlobal('fetch', fetching);
+
+    await everyName()();
+
+    expect(fetching).toHaveBeenCalledWith('/api/directory/people', {
+      method: 'GET',
+      headers: { Accept: 'application/json' }
+    });
+  });
+
   it('reads every account once, however many cards ask', async () => {
     const asking = vi.fn(async () => json([{ uid: 'dle', name: 'Đồng Lễ', mail: 'dle@example.org' }]));
     const names = everyName(asking);
