@@ -3,10 +3,11 @@ import { expect, test } from './support/fixtures';
 // The admin pages are Admin's alone: the Tooling PMC and infra root, who keep the tool running and
 // read nothing of the directory itself.
 
-test('an admin reaches the server status from the header and browses the database', async ({ page }) => {
+test('an admin reaches the server status and the data browser from the sidebar', async ({ page }) => {
   await page.goto('/e2e/login/admin-browser?roles=admin');
+  const sidebar = page.getByRole('navigation', { name: 'Main' });
 
-  await page.getByRole('link', { name: 'Server status' }).click();
+  await sidebar.getByRole('link', { name: 'Server status' }).click();
   await expect(page).toHaveURL(/\/admin\/server-status$/);
   await expect(page.getByTestId('server-status')).toBeVisible();
   // the directory's own health: how far it has got in the roster's changes, what it read, and the daily check
@@ -15,7 +16,7 @@ test('an admin reaches the server status from the header and browses the databas
   }
   await page.screenshot({ path: 'screenshots/server-status.png', fullPage: true });
 
-  await page.getByRole('link', { name: 'Browse the database' }).click();
+  await sidebar.getByRole('link', { name: 'Data browser' }).click();
   await expect(page).toHaveURL(/\/admin\/data$/);
   // the directory's place in the roster's changes; its audit log names people, and is not browsed
   await expect(page.getByRole('navigation', { name: 'Tables' }).getByRole('link', { name: 'rostercursor' })).toBeVisible();
