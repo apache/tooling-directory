@@ -27,8 +27,8 @@ reads and writes through its own code; only the server is not real. What is writ
 It answers as strictly as a server: a modify applies the operations bonsai queued on the entry, not
 the values it ends up holding, and refuses - as `bonsai.TypeOrValueExists`, `NoSuchAttribute`,
 `NoSuchObjectError`, `AlreadyExists` or `ObjectClassViolation` - a value added that is there, one deleted
-that is not, an entry that is not there or already is, and a group left with no member. A refusal is
-logged too, and changes nothing.
+that is not, an entry that is not there or already is, a group left with no member, and a search under no
+entry. A refusal is logged too, and changes nothing.
 """
 
 from __future__ import annotations
@@ -52,6 +52,8 @@ REPLACED = 2
 """bonsai's status for an attribute set whole (`LDAPModOp.REPLACE`); 1 is values added or deleted."""
 OPERATIONAL = frozenset({"createtimestamp"})
 """What a server keeps on an entry and answers only to a search that names it."""
+CONTAINERS = frozenset(dn.lower() for dn in (PEOPLE, SERVICES, PROJECTS))
+"""The entries a server holds above the people and the groups, which a search may start at however empty."""
 
 
 def person_dn(uid: str) -> str:
@@ -111,11 +113,29 @@ class Server:
     writer: str = "cn=bat,dc=apache,dc=org"
     searches: int = 0
     """How many searches the directory has made: an event it was told of and read nothing for reached nothing."""
+    asked: list[tuple[str, str | None, list[str]]] = dataclasses.field(default_factory=list)
+    """Each search, as its base, its filter and the attributes it asked for."""
 
     def put(self, dn: str, **attributes: list[str]) -> None:
         self.entries[dn.lower()] = {"dn": [dn], "modifiersname": [SEEDED_BY]} | {
             name.lower(): list(values) for name, values in attributes.items()
         }
+
+    def written_by(self, by: str | None, dn: str, **attributes: list[str]) -> None:
+        """`attributes` set on the entry at `dn` by somebody other than the directory - by nobody LDAP names, where
+        `by` is None - as a write round the directory leaves it: an attribute given no value is gone, and a group left
+        with no member is refused, as `modify` refuses it. Not logged: the directory did not write it."""
+        stored = self.entries[dn.lower()]
+        after = {name: list(values) for name, values in stored.items()}
+        for name, values in attributes.items():
+            if values:
+                after[name.lower()] = list(values)
+            else:
+                after.pop(name.lower(), None)
+        if "groupofnames" in {value.lower() for value in after.get("objectclass", [])} and not after.get("member"):
+            raise bonsai.ObjectClassViolation(f"{dn}: a groupOfNames needs a member")
+        stored.clear()
+        stored.update(after, modifiersname=[] if by is None else [by])
 
     def _entry(self, stored: dict[str, list[str]], attributes: list[str]) -> bonsai.LDAPEntry:
         entry = bonsai.LDAPEntry(stored["dn"][0])
@@ -133,8 +153,11 @@ class Server:
 
     def search(self, base: str, filter_exp: str | None, attributes: list[str]) -> list[bonsai.LDAPEntry]:
         self.searches += 1
+        self.asked.append((base, filter_exp, list(attributes)))
         condition = _parse(filter_exp or "(objectClass=*)")[0]
         base = base.lower()
+        if base not in CONTAINERS and not any(dn == base or dn.endswith("," + base) for dn in self.entries):
+            raise bonsai.NoSuchObjectError(base)
         found = [
             stored
             for dn, stored in sorted(self.entries.items())

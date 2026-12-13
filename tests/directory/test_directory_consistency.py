@@ -24,27 +24,21 @@ from __future__ import annotations
 
 import dataclasses
 import datetime
-import re
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
-import bonsai
 import pytest
 
 from app import config
 from app.directory import audit, consistency, dns, drift, ldap, people
 from app.roster.client import Body, Former, Kind, Membership, Podling
 from tests.fakes.cases import holding, ldap_at
+from tests.fakes.ldap import PEOPLE, Server
+from tests.fakes.ldap import person_dn as dn
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
     from tests.fakes.roster import RosterFake
-
-PEOPLE = "ou=people,dc=apache,dc=org"
-
-
-def dn(uid: str) -> str:
-    return f"uid={uid},{PEOPLE}"
 
 
 def project(cn: str, members: Iterable[str] = (), owners: Iterable[str] = ()) -> tuple[str, audit.Group]:
@@ -214,46 +208,33 @@ def test_a_banned_account_is_reported_where_its_locks_disagree_or_it_is_still_in
 # --- reading LDAP --------------------------------------------------------------------------------
 
 
-class FakeConnection:
-    """Entries by search base, in the shape bonsai answers them; a base absent is no such entry. A filter
-    that names groups by cn keeps only those, as LDAP would; any other filter matches every entry."""
-
-    def __init__(self, entries: dict[str, list[dict[str, list[str]]]]) -> None:
-        self.entries = entries
-        self.asked: list[tuple[str, list[str]]] = []
-
-    async def search(self, base: str, filter_exp: str, attrlist: list[str]) -> list[dict[str, list[str]]]:
-        self.asked.append((base, attrlist))
-        if base not in self.entries:
-            raise bonsai.NoSuchObjectError(base)
-        named = {cn.lower() for cn in re.findall(r"\(cn=([^)*]+)\)", filter_exp)}
-        return [entry for entry in self.entries[base] if not named or entry["cn"][0].lower() in named]
-
-    async def __aenter__(self) -> FakeConnection:
-        return self
-
-    async def __aexit__(self, *exc_info: Any) -> bool:
-        return False
-
-
-LDAP_ENTRIES = {
-    audit.PROJECTS: [{"cn": ["Arbustum"], "member": [dn("bt"), dn("rwest")], "owner": [dn("bt")]}],
-    audit.SERVICES: [
-        {"cn": ["board"], "member": [dn("jorn")]},
-        {"cn": ["infrastructure-root"], "member": [dn("gone")]},
-    ],
-    consistency.COMMITTERS: [{"memberUid": ["bt", "rwest"]}],
-    consistency.ROLE_COMMITTERS: [{"member": [dn("bt")]}],
-    PEOPLE: [
-        {"uid": ["bt"], "loginShell": [BASH]},
-        {"uid": ["gone"], "asf-banned": ["yes"], "loginShell": ["/usr/bin/false"]},
-    ],
-}
+def _ldap(monkeypatch: pytest.MonkeyPatch, *, role_group: bool = True) -> Server:
+    """LDAP as the check reads it: one project group, two service groups, both committers groups - the role group
+    only where `role_group` - and two accounts with their locks."""
+    server = ldap_at(
+        monkeypatch,
+        {"bt": {"loginShell": [BASH]}, "gone": {"asf-banned": ["yes"], "loginShell": ["/usr/bin/false"]}},
+    )
+    group = ["groupOfNames"]
+    server.put(
+        f"cn=Arbustum,{audit.PROJECTS}",
+        objectClass=group,
+        cn=["Arbustum"],
+        member=[dn("bt"), dn("rwest")],
+        owner=[dn("bt")],
+    )
+    server.put(f"cn=board,{audit.SERVICES}", objectClass=group, cn=["board"], member=[dn("jorn")])
+    server.put(
+        f"cn=infrastructure-root,{audit.SERVICES}", objectClass=group, cn=["infrastructure-root"], member=[dn("gone")]
+    )
+    server.put(consistency.COMMITTERS, objectClass=["posixGroup"], cn=["committers"], memberUid=["bt", "rwest"])
+    if role_group:
+        server.put(consistency.ROLE_COMMITTERS, objectClass=group, cn=["committers"], member=[dn("bt")])
+    return server
 
 
-async def test_ldap_is_read_for_the_groups_the_committers_and_each_accounts_locks(monkeypatch) -> None:
-    conn = FakeConnection(LDAP_ENTRIES)
-    monkeypatch.setattr(ldap, "connect", lambda: conn)
+async def test_ldap_is_read_for_the_groups_the_committers_and_each_accounts_locks(app, monkeypatch) -> None:
+    server = _ldap(monkeypatch)
 
     read = await consistency.read()
 
@@ -268,19 +249,18 @@ async def test_ldap_is_read_for_the_groups_the_committers_and_each_accounts_lock
         "bt": consistency.Account("bt", None, BASH),
         "gone": consistency.Account("gone", "yes", "/usr/bin/false"),
     }
-    assert (PEOPLE, ["uid", "asf-banned", "loginShell"]) in conn.asked
+    assert (PEOPLE, ["uid", "asf-banned", "loginShell"]) in [(base, attributes) for base, _, attributes in server.asked]
     assert ldap.People.attributes() == ["cn", "uid", "mail", "createTimestamp"], (
         "the check reads asf-banned and loginShell with a search of its own, not the one the people are read with"
     )
 
 
-async def test_a_role_group_gone_is_none_and_a_committers_group_gone_is_a_failure(monkeypatch) -> None:
-    entries = {base: found for base, found in LDAP_ENTRIES.items() if base != consistency.ROLE_COMMITTERS}
-    monkeypatch.setattr(ldap, "connect", lambda: FakeConnection(entries))
+async def test_a_role_group_gone_is_none_and_a_committers_group_gone_is_a_failure(app, monkeypatch) -> None:
+    server = _ldap(monkeypatch, role_group=False)
 
     assert (await consistency.read()).role_committers is None
 
-    del entries[consistency.COMMITTERS]
+    del server.entries[consistency.COMMITTERS.lower()]
     with pytest.raises(LookupError, match="cn=committers"):
         await consistency.read()
 

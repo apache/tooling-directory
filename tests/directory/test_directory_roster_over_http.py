@@ -24,17 +24,19 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
+import bonsai
 import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 from asfauthz.quart import service_http
 
 from app import config, directory
-from app.directory import audit, drift, ldap, roles, write
+from app.directory import audit, drift, roles, write
 from app.directory import service as directory_service
 from app.directory.tables import DirectoryAudit
 from app.roster import client as roster_client
-from tests.fakes.cases import holding
+from tests.fakes.cases import holding, ldap_at
+from tests.fakes.ldap import Server, person_dn, stand_in
 from tests.fakes.roster import roster_at
 from tests.fakes.serving import nowhere
 
@@ -256,19 +258,11 @@ def _change(change_id: int, uid: str) -> dict[str, Any]:
     }
 
 
-class _NoConnection:
-    async def __aenter__(self) -> None:
-        return None
-
-    async def __aexit__(self, *exc_info: Any) -> bool:
-        return False
-
-
 async def test_a_change_whose_record_the_roster_cannot_answer_stops_the_catch_up_at_it(
     running_app, with_ldap, roster_fake, monkeypatch
 ) -> None:
     """As any change that fails: its place and why are kept, and every later change waits behind it."""
-    monkeypatch.setattr(ldap, "connect", _NoConnection)
+    stand_in(monkeypatch, Server())
     for uid in ("first", "second"):
         roster_fake.change(
             body_id="arbustum", body_kind="pmc", body_name="Arbustum", change="committer-joined", uid=uid, source="api"
@@ -326,32 +320,15 @@ async def test_a_register_the_roster_refuses_fails_the_check_within_ldap_as_a_re
 # --- settling a change made round the roster: `record` ----------------------------------------------
 
 
-class _Group:
-    def __init__(self, member_uids: list[str]) -> None:
-        self.member_uids = list(member_uids)
-        self.written: list[list[str]] = []
-
-    def add_member(self, uid: str) -> None:
-        self.member_uids.append(uid)
-
-    def remove_member(self, uid: str) -> None:
-        self.member_uids.remove(uid)
-
-    async def modify(self, _conn: Any) -> None:
-        self.written.append(list(self.member_uids))
+CHAIRS = audit.dn_of_service("pmc-chairs")
 
 
 @pytest.fixture
-def chairs(monkeypatch) -> _Group:
-    """cn=pmc-chairs, holding whom it holds after somebody added sneaky to it round the roster."""
-    group = _Group(["bt", "sneaky"])
-
-    async def find_one(filter_exp: str, _conn: Any) -> _Group | None:
-        return group if filter_exp == "cn=pmc-chairs" else None
-
-    monkeypatch.setattr(ldap, "connect", _NoConnection)
-    monkeypatch.setattr(ldap.Service, "find_one", find_one)
-    return group
+def chairs(app, monkeypatch) -> Server:
+    """LDAP holding cn=pmc-chairs as it is after somebody added sneaky to it round the roster."""
+    server = ldap_at(monkeypatch, {})
+    server.put(CHAIRS, objectClass=["groupOfNames"], cn=["pmc-chairs"], member=[person_dn("bt"), person_dn("sneaky")])
+    return server
 
 
 async def _unexpected() -> int:
@@ -376,7 +353,8 @@ async def test_the_secretary_puts_ldap_back_with_the_record_read_over_http(
     undone = await (await authenticated_client("dle", roles="secretary")).post(f"/api/directory/audit/{row_id}/undo")
 
     assert undone.status_code == 200, await undone.get_data(as_text=True)
-    assert chairs.written == [["bt"]]
+    assert chairs.writes == [f"modify {CHAIRS}: member +[] -['{person_dn('sneaky')}']"]
+    assert chairs.entries[CHAIRS.lower()]["member"] == [person_dn("bt")]
     assert _asked(roster_fake, "record") == ["GET /api/roster/record?documents=true"]
 
 
@@ -391,7 +369,7 @@ async def test_an_undo_the_roster_cannot_answer_is_503_settles_nothing_and_touch
 
     assert failed.status_code == 503
     assert "the roster cannot be asked now: try again" in await failed.get_data(as_text=True)
-    assert chairs.written == []
+    assert chairs.writes == []
     [still] = await (await signed_in.get("/api/directory/audit?unexpected=true")).get_json()
     assert (still["id"], still["settledHow"]) == (row_id, None)
     logged = [record.exc_info[1] for record in caplog.records if record.exc_info and record.exc_info[1]]
@@ -414,7 +392,7 @@ async def test_an_undo_the_roster_refuses_is_500_settles_nothing_and_touches_not
     said = await failed.get_data(as_text=True)
     assert "nothing was settled, and LDAP was not touched" in said
     assert "the roster cannot be asked now" not in said
-    assert chairs.written == []
+    assert chairs.writes == []
 
 
 async def test_an_undo_whose_ldap_does_not_answer_is_not_the_roster_s_503(
@@ -423,8 +401,8 @@ async def test_an_undo_whose_ldap_does_not_answer_is_not_the_roster_s_503(
     """The roster answered; LDAP did not. The undo says so of LDAP, as it did before."""
     row_id = await _unexpected()
 
-    async def down(_conn: Any) -> None:
-        raise service_http.UnavailableError("ldap.apache.org did not answer")
+    def down(_entry: Any) -> None:
+        raise bonsai.ConnectionError("ldap.apache.org did not answer")
 
     monkeypatch.setattr(chairs, "modify", down)
     failed = await (await authenticated_client("dle", roles="secretary")).post(f"/api/directory/audit/{row_id}/undo")

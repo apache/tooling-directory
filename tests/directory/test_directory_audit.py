@@ -17,115 +17,86 @@
 
 """The directory as who a uid is, its audit log of LDAP, and its daily comparison with the roster.
 
-LDAP is faked at the connection: a search answers the entries a dict holds, in the shape bonsai gives
-them, so what is tested includes reading `member`, `owner` and `modifiersName` out of an entry.
+LDAP is the server in memory of `tests.fakes.ldap`, which answers as strictly as a real one, so what is tested
+includes reading `member`, `owner` and `modifiersName` out of an entry, and writing them.
 """
 
 from __future__ import annotations
 
 import asyncio
 import datetime
-import re
-import types
+import logging
 from typing import TYPE_CHECKING, Any
 
 import bonsai
 import pytest
 
-from app import config
-from app.directory import audit, dns, drift, ldap, people, settle
+from app import config, directory
+from app.directory import audit, dns, drift, people, settle
 from app.directory import service as directory_service
 from app.directory.people import Person
 from app.directory.tables import DirectoryAudit
 from app.roster import client as roster_client
 from app.roster.record import Body, Former, Kind, Membership
-from tests.fakes.cases import holding
+from tests.fakes.cases import holding, ldap_at
+from tests.fakes.ldap import PEOPLE, Server
+from tests.fakes.ldap import person_dn as dn
 
 if TYPE_CHECKING:
     from tests.fakes.roster import RosterFake
 
-PEOPLE = "ou=people,dc=apache,dc=org"
 
+class World:
+    """LDAP in memory (`tests.fakes.ldap`) holding Arbustum's and a podling's groups, three service groups and two
+    accounts, and the audit rows the directory logged."""
 
-def dn(uid: str) -> str:
-    return f"uid={uid},{PEOPLE}"
+    def __init__(self, server: Server) -> None:
+        self.server = server
+        self.logged: list[DirectoryAudit] = []
+        self.group(audit.PROJECTS, "arbustum", ["bt", "rwest"], owners=["bt"])
+        self.group(audit.PROJECTS, "podling", ["someone"])
+        for cn, uid in (("pmc-chairs", "bt"), ("board", "director"), ("infrastructure-root", "root")):
+            self.group(audit.SERVICES, cn, [uid])
+        self.person("bt", "Bea Tree", "bt@apache.org")
+        self.person("rwest", "Rae West", "rwest@apache.org")
 
+    def group(self, parent: str, cn: str, members: list[str], owners: list[str] | None = None) -> None:
+        owned = {"owner": [dn(uid) for uid in owners]} if owners else {}
+        self.server.put(
+            f"cn={cn},{parent}", objectClass=["groupOfNames"], cn=[cn], member=[dn(uid) for uid in members], **owned
+        )
 
-class FakeLDAP:
-    """Groups by parent and cn, each `{member, owner, modifiersName}`; accounts by uid."""
+    def person(self, uid: str, name: str, *mail: str) -> None:
+        """The account `uid`, put in or put in again as LDAP holds it."""
+        addresses = {"mail": list(mail)} if mail else {}
+        self.server.put(dn(uid), objectClass=["person"], uid=[uid], cn=[name], **addresses)
 
-    def __init__(self) -> None:
-        self.groups: dict[str, dict[str, dict[str, list[str]]]] = {
-            audit.PROJECTS: {
-                "arbustum": {"member": [dn("bt"), dn("rwest")], "owner": [dn("bt")]},
-                "podling": {"member": [dn("someone")], "owner": []},
-            },
-            audit.SERVICES: {
-                "pmc-chairs": {"member": [dn("bt")]},
-                "board": {"member": [dn("director")]},
-                "infrastructure-root": {"member": [dn("root")]},
-            },
-        }
-        self.people: dict[str, Person] = {
-            "bt": Person(uid="bt", name="Bea Tree", mail=("bt@apache.org",)),
-            "rwest": Person(uid="rwest", name="Rae West", mail=("rwest@apache.org",)),
-        }
-        self.filters: list[str] = []
+    def gone(self, uid: str) -> None:
+        del self.server.entries[dn(uid).lower()]
 
     def change(self, parent: str, cn: str, attribute: str, uids: list[str], by: str | None) -> None:
-        group = self.groups[parent][cn]
-        group[attribute] = [dn(uid) for uid in uids]
-        group["modifiersName"] = [by] if by is not None else []
+        """A group written round the directory, by `by`."""
+        self.server.written_by(by, f"cn={cn},{parent}", **{attribute: [dn(uid) for uid in uids]})
 
-    def entries(self, base: str, filter_exp: str) -> list[dict[str, list[str]]]:
-        self.filters.append(filter_exp)
-        groups = self.groups.get(base, {})
-        if filter_exp == "cn=*":
-            wanted = list(groups)
-        else:
-            wanted = re.findall(r"cn=([^)]+)", filter_exp)
-        return [{"cn": [cn], **groups[cn]} for cn in wanted if cn in groups]
-
-
-class FakeConnection:
-    def __init__(self, fake: FakeLDAP) -> None:
-        self.fake = fake
-
-    async def search(self, base: str, filter_exp: str, attrlist: list[str]) -> list[dict[str, list[str]]]:
-        return [{k: v for k, v in entry.items() if k in attrlist} for entry in self.fake.entries(base, filter_exp)]
-
-    async def __aenter__(self) -> FakeConnection:
-        return self
-
-    async def __aexit__(self, *exc_info: Any) -> bool:
-        return False
+    @property
+    def filters(self) -> list[str | None]:
+        """The filter of each search for a group, as the directory sent it."""
+        return [filter_exp for base, filter_exp, _ in self.server.asked if base != PEOPLE]
 
 
 @pytest.fixture
-def fake(app, monkeypatch) -> FakeLDAP:
-    """A configured directory over `FakeLDAP`, nothing read yet, and the audit log collected in a list
+def fake(app, monkeypatch) -> World:
+    """A configured directory over LDAP in memory, nothing read yet, and the audit log collected in a list
     at `fake.logged`."""
-    fake = FakeLDAP()
+    server = ldap_at(monkeypatch, {})
+    server.writer = dn("agenda")
     monkeypatch.setattr(
         config.get(), "ldap", config.LDAPConfig(uri="ldap://example.invalid", binddn=dn("agenda"), bindpw="")
     )
-    monkeypatch.setattr(ldap, "connect", lambda: FakeConnection(fake))
-
-    async def all_people() -> list[tuple[Person, None]]:
-        return [(person, None) for person in fake.people.values()]
-
-    async def find_person(filter_exp: str, conn: Any) -> Any:
-        # LDAP matches a uid whatever its case, and answers it as stored
-        person = fake.people.get(filter_exp.removeprefix("uid=").lower())
-        return None if person is None else types.SimpleNamespace(person=lambda: person, created=lambda: None)
-
-    monkeypatch.setattr(ldap, "retrieve_all_people", all_people)
-    monkeypatch.setattr(ldap.People, "find_one", find_person)
-
-    fake.logged = []  # type: ignore[attr-defined]
+    fake = World(server)
 
     async def save(rows: list[DirectoryAudit]) -> None:
-        fake.logged.extend(rows)  # type: ignore[attr-defined]
+        fake.logged.extend(rows)
 
     monkeypatch.setattr(directory_service, "save_directory_audit", save)
     people.forget()
@@ -181,8 +152,8 @@ def of_record(app, monkeypatch) -> None:
     monkeypatch.setattr(config.get().roster, "of_record", True)
 
 
-def logged(fake: FakeLDAP) -> list[tuple[str, str, str | None, str | None, bool]]:
-    return [(row.attribute, row.change, row.value, row.by, row.unexpected) for row in fake.logged]  # type: ignore[attr-defined]
+def logged(fake: World) -> list[tuple[str, str, str | None, str | None, bool]]:
+    return [(row.attribute, row.change, row.value, row.by, row.unexpected) for row in fake.logged]
 
 
 # --- who a uid is -------------------------------------------------------------------------------
@@ -207,9 +178,9 @@ async def test_the_first_read_is_where_the_directory_starts_and_reports_no_chang
 
 async def test_a_read_again_answers_who_changed_since_the_last(fake) -> None:
     await people.refresh()
-    fake.people["bt"] = Person(uid="bt", name="Bea Treeman", mail=("bt@apache.org",))
-    fake.people["new"] = Person(uid="new", name="New Person", mail=())
-    del fake.people["rwest"]
+    fake.person("bt", "Bea Treeman", "bt@apache.org")
+    fake.person("new", "New Person")
+    fake.gone("rwest")
 
     changes = await people.refresh()
 
@@ -223,7 +194,7 @@ async def test_a_read_again_answers_who_changed_since_the_last(fake) -> None:
 async def test_one_person_read_again_leaves_the_mapping_a_reader_holds_alone(fake) -> None:
     await people.refresh()
     held = people.known()
-    fake.people["bt"] = Person(uid="bt", name="Bea Treeman", mail=("bt@apache.org",))
+    fake.person("bt", "Bea Treeman", "bt@apache.org")
 
     changed = await people.refresh_person("bt")
 
@@ -263,11 +234,15 @@ async def test_a_change_the_directory_made_itself_is_not_unexpected(fake, record
 
 async def test_a_group_the_directory_does_not_write_is_logged_and_not_unexpected(fake, record) -> None:
     await audit.observe(f"cn=podling,{audit.PROJECTS}")
-    fake.change(audit.PROJECTS, "podling", "member", [], dn("mentor"))
+    # a groupOfNames keeps a member, so the mentor puts another in for the one taken off
+    fake.change(audit.PROJECTS, "podling", "member", ["mentee"], dn("mentor"))
 
     await audit.observe(f"cn=podling,{audit.PROJECTS}")
 
-    assert logged(fake) == [("member", "removed", "someone", "mentor", False)]
+    assert sorted(logged(fake)) == [
+        ("member", "added", "mentee", "mentor", False),
+        ("member", "removed", "someone", "mentor", False),
+    ]
 
 
 async def test_the_first_reading_of_a_group_logs_nothing(fake, record) -> None:
@@ -277,11 +252,11 @@ async def test_the_first_reading_of_a_group_logs_nothing(fake, record) -> None:
 
 async def test_an_event_naming_an_account_logs_how_it_changed(fake, record) -> None:
     await audit.reread()
-    fake.people["bt"] = Person(uid="bt", name="Bea Treeman", mail=("bt@apache.org",))
+    fake.person("bt", "Bea Treeman", "bt@apache.org")
 
     await audit.observe(dn("bt"))
 
-    assert [(r.entry, r.attribute, r.before, r.value) for r in fake.logged] == [  # type: ignore[attr-defined]
+    assert [(r.entry, r.attribute, r.before, r.value) for r in fake.logged] == [
         (dn("bt"), "name", "Bea Tree", "Bea Treeman")
     ]
 
@@ -305,15 +280,43 @@ async def test_an_event_spelt_in_capitals_is_the_same_group(fake, record, of_rec
 
 async def test_a_read_again_logs_what_changed_while_nobody_announced_it(fake, record) -> None:
     assert await audit.reread() == 0
-    fake.change(audit.SERVICES, "pmc-chairs", "member", [], dn("someone"))
-    fake.people["rwest"] = Person(uid="rwest", name="Rae Westwood", mail=("rwest@apache.org",))
+    fake.change(audit.SERVICES, "pmc-chairs", "member", ["notachair"], dn("someone"))
+    fake.person("rwest", "Rae Westwood", "rwest@apache.org")
+
+    assert await audit.reread() == 3
+
+    assert sorted(logged(fake)) == [
+        ("member", "added", "notachair", "someone", True),
+        ("member", "removed", "bt", "someone", True),
+        ("name", "changed", "Rae Westwood", None, False),
+    ]
+
+
+async def test_a_read_again_logs_an_account_added_and_one_gone(fake, record) -> None:
+    await audit.reread()
+    fake.person("new", "New Person")
+    fake.gone("rwest")
 
     assert await audit.reread() == 2
 
     assert sorted(logged(fake)) == [
-        ("member", "removed", "bt", "someone", True),
-        ("name", "changed", "Rae Westwood", None, False),
+        ("account", "added", "new", None, False),
+        ("account", "removed", "rwest", None, False),
     ]
+
+
+async def test_a_read_again_that_fails_is_logged_and_the_directory_goes_on(fake, monkeypatch, caplog) -> None:
+    """The audit is a record of LDAP, not a condition of serving."""
+
+    async def refuse() -> int:
+        raise bonsai.ConnectionError("LDAP is down")
+
+    monkeypatch.setattr(audit, "reread", refuse)
+
+    with caplog.at_level(logging.ERROR):
+        await directory.reread()
+
+    assert "directory: could not read LDAP again" in caplog.text
 
 
 async def test_the_directorys_own_write_is_logged_with_the_roster_change(fake, record) -> None:
@@ -322,9 +325,7 @@ async def test_the_directorys_own_write_is_logged_with_the_roster_change(fake, r
 
     await audit.wrote(audit.dn_of_service("board"), before, after, 42)
 
-    assert [(r.value, r.by, r.roster_change, r.unexpected) for r in fake.logged] == [  # type: ignore[attr-defined]
-        ("seated", "directory", 42, False)
-    ]
+    assert [(r.value, r.by, r.roster_change, r.unexpected) for r in fake.logged] == [("seated", "directory", 42, False)]
 
 
 async def test_a_group_the_directory_wrote_is_compared_with_what_it_wrote(fake, record) -> None:
@@ -336,7 +337,7 @@ async def test_a_group_the_directory_wrote_is_compared_with_what_it_wrote(fake, 
         42,
     )
     fake.change(audit.SERVICES, "board", "member", ["director", "seated"], dn("agenda"))
-    fake.logged.clear()  # type: ignore[attr-defined]
+    fake.logged.clear()
 
     await audit.observe(f"cn=board,{audit.SERVICES}")
 
@@ -392,11 +393,14 @@ def test_a_vacant_chair_and_an_ended_pmc_expect_nobody_in_pmc_chairs(record) -> 
 
 
 async def test_the_comparison_reads_ldap_and_is_kept_for_the_status_page(fake, record) -> None:
-    fake.change(audit.SERVICES, "board", "member", [], None)
+    fake.change(audit.SERVICES, "board", "member", ["seated"], None)
 
     result = await drift.compare()
 
-    assert result.differences == [f"{audit.dn_of_service('board')}: missing director"]
+    assert result.differences == [
+        f"{audit.dn_of_service('board')}: missing director",
+        f"{audit.dn_of_service('board')}: should not hold seated",
+    ]
     assert drift.last_drift() is result
 
 
@@ -511,7 +515,7 @@ def test_a_project_group_with_no_owner_attribute_has_no_owners() -> None:
 
 async def test_an_account_named_in_capitals_is_the_one_account(fake, record) -> None:
     await audit.reread()
-    fake.people["bt"] = Person(uid="bt", name="Bea Treeman", mail=("bt@apache.org",))
+    fake.person("bt", "Bea Treeman", "bt@apache.org")
 
     await audit.observe(f"uid=BT,{PEOPLE}")
 
@@ -540,7 +544,7 @@ async def test_an_event_naming_a_pattern_searches_for_it_as_written(fake, record
 
 async def test_a_group_the_directory_does_not_write_is_left_out_of_a_read_again(fake, record) -> None:
     await audit.reread()
-    fake.change(audit.PROJECTS, "podling", "member", [], dn("mentor"))
+    fake.change(audit.PROJECTS, "podling", "member", ["mentee"], dn("mentor"))
 
     await audit.reread()
 
@@ -548,7 +552,7 @@ async def test_a_group_the_directory_does_not_write_is_left_out_of_a_read_again(
 
 
 async def test_a_group_of_that_name_under_another_parent_is_not_read(fake, record) -> None:
-    fake.groups["ou=other,dc=apache,dc=org"] = {"arbustum": {"member": [dn("bt")], "owner": []}}
+    fake.group("ou=other,dc=apache,dc=org", "arbustum", ["bt"])
 
     assert await audit.observe("cn=arbustum,ou=other,dc=apache,dc=org") is False
     assert fake.filters == []
@@ -643,21 +647,17 @@ async def test_an_admin_reads_the_audit_and_the_comparison(authenticated_client)
 # --- settling what was changed round the roster --------------------------------------------------------
 
 
-class _Group:
-    """A group as LDAP holds it, which records the write the directory makes to it."""
+CHAIRS = audit.dn_of_service("pmc-chairs")
 
-    def __init__(self, members: list[str]) -> None:
-        self.member_uids = list(members)
-        self.written: list[list[str]] = []
 
-    def add_member(self, uid: str) -> None:
-        self.member_uids.append(uid)
+def holds(server: Server, *uids: str) -> None:
+    """cn=pmc-chairs holding `uids`, as LDAP has it before the Secretary settles anything."""
+    server.put(CHAIRS, objectClass=["groupOfNames"], cn=["pmc-chairs"], member=[dn(uid) for uid in uids])
 
-    def remove_member(self, uid: str) -> None:
-        self.member_uids.remove(uid)
 
-    async def modify(self, _conn: Any) -> None:
-        self.written.append(list(self.member_uids))
+def wrote(*, added: tuple[str, ...] = (), removed: tuple[str, ...] = ()) -> list[str]:
+    """The one write to cn=pmc-chairs that adds `added` and takes off `removed`, as the server logs it."""
+    return [f"modify {CHAIRS}: member +{sorted(map(dn, added))} -{sorted(map(dn, removed))}"]
 
 
 async def _unexpected(**row: Any) -> int:
@@ -668,23 +668,11 @@ async def _unexpected(**row: Any) -> int:
 
 
 @pytest.fixture
-def chairs(monkeypatch) -> _Group:
-    """cn=pmc-chairs, holding whom it holds after somebody added sneaky to it round the roster."""
-    group = _Group(["bt", "sneaky"])
-
-    class _NoConnection:
-        async def __aenter__(self) -> None:
-            return None
-
-        async def __aexit__(self, *exc_info: Any) -> bool:
-            return False
-
-    async def find_one(filter_exp: str, _conn: Any) -> _Group | None:
-        return group if filter_exp == "cn=pmc-chairs" else None
-
-    monkeypatch.setattr(ldap, "connect", _NoConnection)
-    monkeypatch.setattr(ldap.Service, "find_one", find_one)
-    return group
+def chairs(app, monkeypatch) -> Server:
+    """LDAP holding cn=pmc-chairs as it is after somebody added sneaky to it round the roster."""
+    server = ldap_at(monkeypatch, {})
+    holds(server, "bt", "sneaky")
+    return server
 
 
 async def test_the_secretary_puts_ldap_back_and_the_change_is_settled_undone(authenticated_client, chairs) -> None:
@@ -694,7 +682,9 @@ async def test_the_secretary_puts_ldap_back_and_the_change_is_settled_undone(aut
     undone = await secretary.post(f"/api/directory/audit/{row_id}/undo")
 
     assert undone.status_code == 200
-    assert chairs.written == [["bt"]], "the directory wrote the group without the member added round it"
+    assert chairs.writes == wrote(removed=("sneaky",)), (
+        "the directory wrote the group without the member added round it"
+    )
     [own, settled] = await directory_service.get_directory_audit(2)
     assert (own.change, own.value, own.by) == ("removed", "sneaky", audit.BY_DIRECTORY)
     assert (settled.id, settled.settled_how, settled.settled_by) == (row_id, "undone", "dle")
@@ -709,7 +699,7 @@ async def test_the_secretary_keeps_a_change_and_ldap_is_not_touched(authenticate
     kept = await secretary.post(f"/api/directory/audit/{row_id}/keep")
 
     assert (kept.status_code, (await kept.get_json())["settledHow"]) == (200, "kept")
-    assert chairs.written == []
+    assert chairs.writes == []
     assert await (await secretary.get("/api/directory/audit?unexpected=true")).get_json() == []
 
 
@@ -727,14 +717,14 @@ async def test_what_cannot_be_put_back_or_is_no_change_round_the_roster_is_refus
     assert (await secretary.post(f"/api/directory/audit/{own.id}/keep")).status_code == 409, "not unexpected"
     assert (await secretary.post("/api/directory/audit/999999/keep")).status_code == 404
     assert (await director.post(f"/api/directory/audit/{named}/keep")).status_code == 403
-    assert chairs.written == []
+    assert chairs.writes == []
 
 
 async def test_undo_is_refused_where_the_roster_holds_the_group_as_the_change_left_it(
     authenticated_client, chairs, record
 ) -> None:
     """Its next write would take the undo back: bt chairs Arbustum, and jorn chairs nothing."""
-    chairs.member_uids = ["sneaky"]
+    holds(chairs, "sneaky")
     added_chair = await _unexpected(change="added", value="bt", by="whimsy")
     removed_nobody = await _unexpected(change="removed", value="jorn", by="whimsy")
     secretary = await authenticated_client("dle", roles="secretary")
@@ -743,47 +733,38 @@ async def test_undo_is_refused_where_the_roster_holds_the_group_as_the_change_le
 
     assert [r.status_code for r in refused] == [409, 409]
     assert "the roster has bt there" in await refused[0].get_data(as_text=True)
-    assert chairs.written == []
+    assert chairs.writes == []
     assert len(await (await secretary.get("/api/directory/audit?unexpected=true")).get_json()) == 2
 
 
 async def test_undo_puts_back_a_chair_somebody_took_off(authenticated_client, chairs, record) -> None:
-    chairs.member_uids = ["sneaky"]
+    holds(chairs, "sneaky")
     row_id = await _unexpected(change="removed", value="bt", by="whimsy")
     secretary = await authenticated_client("dle", roles="secretary")
 
     assert (await secretary.post(f"/api/directory/audit/{row_id}/undo")).status_code == 200
-    assert chairs.written == [["sneaky", "bt"]]
+    assert chairs.writes == wrote(added=("bt",))
 
 
 async def test_undo_takes_off_a_chair_whose_pmc_has_ended(authenticated_client, chairs, record, roster_fake) -> None:
     """An ended PMC's chair is no chair the roster's next write keeps in cn=pmc-chairs."""
     record["gallet"] = Body(id="gallet", kind=Kind.PMC, name="Gallet", chair="gone", retired="2025-07-16")
     served(roster_fake, record)
-    chairs.member_uids = ["bt", "gone"]
+    holds(chairs, "bt", "gone")
     row_id = await _unexpected(change="added", value="gone", by="whimsy")
     secretary = await authenticated_client("dle", roles="secretary")
 
     assert (await secretary.post(f"/api/directory/audit/{row_id}/undo")).status_code == 200
-    assert chairs.written == [["bt"]]
+    assert chairs.writes == wrote(removed=("gone",))
 
 
-async def test_undo_puts_back_an_owner_on_a_group_left_with_none(authenticated_client, record, monkeypatch) -> None:
-    """bonsai has no attribute at all for a group's last owner taken off, rather than an empty one."""
-    entry = bonsai.LDAPEntry(dns.dn_of_project("arbustum"))
-    entry["member"] = [dn("bt")]
-    project = ldap.Project(ldap_entry=entry)
-    written: list[list[str]] = []
-
-    async def find_one(filter_exp: str, _conn: Any) -> ldap.Project | None:
-        return project if filter_exp == "cn=arbustum" else None
-
-    async def modify(self: ldap.Project, _conn: Any) -> None:
-        written.append(self.owner_uids)
-
-    monkeypatch.setattr(ldap, "connect", lambda: FakeConnection(FakeLDAP()))
-    monkeypatch.setattr(ldap.Project, "find_one", find_one)
-    monkeypatch.setattr(ldap.Project, "modify", modify)
+async def test_undo_puts_back_an_owner_on_a_group_left_with_none(
+    authenticated_client, record, app, monkeypatch
+) -> None:
+    """LDAP keeps no attribute at all for a group's last owner taken off, rather than an empty one."""
+    arbustum = dns.dn_of_project("arbustum")
+    server = ldap_at(monkeypatch, {})
+    server.put(arbustum, objectClass=["groupOfNames"], cn=["arbustum"], member=[dn("bt")])
     saved = DirectoryAudit(
         entry=dns.dn_of_project("arbustum"), attribute="owner", change="removed", value="bt", unexpected=True
     )
@@ -794,14 +775,14 @@ async def test_undo_puts_back_an_owner_on_a_group_left_with_none(authenticated_c
     undone = await secretary.post(f"/api/directory/audit/{row.id}/undo")
 
     assert undone.status_code == 200, await undone.get_data(as_text=True)
-    assert written == [["bt"]]
+    assert server.writes == [f"modify {arbustum}: owner +['{dn('bt')}'] -[]"]
 
 
 async def test_a_failed_ldap_write_settles_nothing_and_says_so(authenticated_client, chairs, monkeypatch) -> None:
     row_id = await _unexpected(change="added", value="sneaky", by="whimsy")
     secretary = await authenticated_client("dle", roles="secretary")
 
-    async def refuse(_conn: Any) -> None:
+    def refuse(_entry: Any) -> None:
         raise RuntimeError("server down")
 
     monkeypatch.setattr(chairs, "modify", refuse)
@@ -825,7 +806,7 @@ async def test_ldap_put_back_and_not_marked_says_ldap_was_written(authenticated_
 
     assert failed.status_code == 500
     assert "LDAP was put back" in await failed.get_data(as_text=True)
-    assert chairs.written == [["bt"]]
+    assert chairs.writes == wrote(removed=("sneaky",))
 
 
 async def test_a_row_is_settled_once_however_many_ask_at_once(running_app, chairs) -> None:
@@ -836,7 +817,7 @@ async def test_a_row_is_settled_once_however_many_ask_at_once(running_app, chair
     )
 
     assert [type(s).__name__ for s in settled] == ["DirectoryAudit", "NotSettleableError", "NotSettleableError"]
-    assert chairs.written == [["bt"]]
+    assert chairs.writes == wrote(removed=("sneaky",))
 
 
 async def test_an_id_past_what_the_store_holds_is_no_row(authenticated_client) -> None:
@@ -848,25 +829,17 @@ async def test_an_id_past_what_the_store_holds_is_no_row(authenticated_client) -
 # --- the review of #1026 ----------------------------------------------------------------------------------
 
 
+ARBUSTUM = dns.dn_of_project("arbustum")
+BOARD = audit.dn_of_service("board")
+
+
 @pytest.fixture
-def groups(monkeypatch) -> dict[str, _Group]:
-    """cn=arbustum and cn=board as LDAP holds them, each recording the writes made to it."""
-    held = {"cn=arbustum": _Group(["bt", "rwest", "newbie"]), "cn=board": _Group(["director"])}
-
-    class _NoConnection:
-        async def __aenter__(self) -> None:
-            return None
-
-        async def __aexit__(self, *exc_info: Any) -> bool:
-            return False
-
-    async def find_one(filter_exp: str, _conn: Any) -> _Group | None:
-        return held.get(filter_exp)
-
-    monkeypatch.setattr(ldap, "connect", _NoConnection)
-    monkeypatch.setattr(ldap.Service, "find_one", find_one)
-    monkeypatch.setattr(ldap.Project, "find_one", find_one)
-    return held
+def groups(app, monkeypatch) -> Server:
+    """LDAP holding cn=arbustum and cn=board."""
+    server = ldap_at(monkeypatch, {})
+    for cn, entry, uids in (("arbustum", ARBUSTUM, ["bt", "rwest", "newbie"]), ("board", BOARD, ["director"])):
+        server.put(entry, objectClass=["groupOfNames"], cn=[cn], member=[dn(uid) for uid in uids])
+    return server
 
 
 async def _round_the_roster(entry: str, change: str, value: str) -> int:
@@ -892,7 +865,7 @@ async def test_an_undo_of_a_change_a_later_one_overtook_is_refused(authenticated
 
     assert refused.status_code == 409
     assert "settle the later change" in await refused.get_data(as_text=True)
-    assert groups["cn=arbustum"].written == [["bt", "rwest"]], "newbie was put back"
+    assert groups.writes == [f"modify {ARBUSTUM}: member +[] -['{dn('newbie')}']"], "newbie was put back"
 
 
 async def test_nobody_but_the_secretary_or_an_admin_undoes_a_change(
@@ -902,7 +875,7 @@ async def test_nobody_but_the_secretary_or_an_admin_undoes_a_change(
     director = await authenticated_client("jorn", roles="director")
 
     assert (await director.post(f"/api/directory/audit/{row}/undo")).status_code == 403
-    assert groups["cn=arbustum"].written == []
+    assert groups.writes == []
 
 
 async def test_undo_is_refused_where_the_roster_keeps_the_person_in_a_project_or_on_the_board(
@@ -916,7 +889,7 @@ async def test_undo_is_refused_where_the_roster_keeps_the_person_in_a_project_or
     refused = [await secretary.post(f"/api/directory/audit/{row}/undo") for row in (member, director)]
 
     assert [r.status_code for r in refused] == [409, 409]
-    assert (groups["cn=arbustum"].written, groups["cn=board"].written) == ([], [])
+    assert groups.writes == []
 
 
 async def test_with_no_board_in_the_roster_an_undo_on_cn_board_is_not_refused(
@@ -929,7 +902,7 @@ async def test_with_no_board_in_the_roster_an_undo_on_cn_board_is_not_refused(
     secretary = await authenticated_client("dle", roles="secretary")
 
     assert (await secretary.post(f"/api/directory/audit/{row}/undo")).status_code == 200
-    assert groups["cn=board"].written == [["director", "jorn"]]
+    assert groups.writes == [f"modify {BOARD}: member +['{dn('jorn')}'] -[]"]
 
 
 async def test_a_settlement_is_saved_once_and_the_first_stands(running_app) -> None:
@@ -964,18 +937,19 @@ async def test_a_roster_that_refuses_to_be_read_settles_nothing_and_says_so(
 
 
 async def test_a_change_made_while_an_undo_writes_is_logged_as_somebody_elses(
-    authenticated_client, groups, record, roster_fake
+    authenticated_client, groups, record, roster_fake, monkeypatch
 ) -> None:
     """As the roster's own writes are read back: its event, read later, names the directory."""
     del record["board"]
     served(roster_fake, record)
-    board = groups["cn=board"]
+    write = groups.modify
 
-    async def modify(_conn: Any) -> None:
-        board.written.append(list(board.member_uids))
-        groups["cn=board"] = _Group([*board.member_uids, "sneaky"])
+    def modify(entry: Any) -> None:
+        write(entry)
+        # somebody adds sneaky between the directory's write and its reading back
+        groups.written_by(None, BOARD, member=[*groups.entries[BOARD.lower()]["member"], dn("sneaky")])
 
-    board.modify = modify  # type: ignore[method-assign]
+    monkeypatch.setattr(groups, "modify", modify)
     row = await _round_the_roster(audit.dn_of_service("board"), "removed", "jorn")
     secretary = await authenticated_client("dle", roles="secretary")
 
