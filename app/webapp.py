@@ -17,7 +17,7 @@
 
 """The web application: what `create_app` builds, and everything it needs to build it - the directory's routes on
 the shared `API` blueprint, the pages, its database, the keys it signs with and publishes, the roles its routes
-check (`app.directory.roles`), and what it does besides answering (`app.tasks`).
+check (`app.access.roles`, over `app.directory.roles`), and what it does besides answering (`app.tasks`).
 
     hypercorn 'app.webapp:create_app()'
 """
@@ -43,7 +43,6 @@ from asfauthz.quart import (
 )
 
 from app import access, db, tasks
-from app.directory import roles
 from app.models.role import DOCUMENTATION_ROLES
 
 if TYPE_CHECKING:
@@ -161,7 +160,7 @@ def create_app(
     tasks.setup(quart_app, app_config, test_environment)
     security_headers.setup_security_headers(quart_app, lambda: app_config.base.csp_report_only)
     same_origin.setup_same_origin(quart_app)
-    authz_access.serve_roles(roles.roles)
+    authz_access.serve_roles(access.roles)
     _register_routes(quart_app)
     _setup_context(quart_app, app_config)
 

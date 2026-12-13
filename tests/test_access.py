@@ -15,19 +15,27 @@
 # specific language governing permissions and limitations
 # under the License.
 
-import asfquart.session
+import asfquart
 import pytest
+import quart
 
 from app import access
 from app.models.role import Role
 from tests.fakes.cases import holding
 
 
-def _session(uid: str, *, committees: list[str] | None = None, is_root: bool = False, e2e_roles=None):
-    raw = {"uid": uid, "pmcs": committees or [], "isRoot": is_root}
-    if e2e_roles is not None:
-        raw["metadata"] = {access.E2E_ROLES_KEY: e2e_roles}
-    return asfquart.session.ClientSession(raw)
+async def _held(app, uid: str, *, session: dict | None = None) -> set[Role]:
+    """The roles `access.roles` gives `uid` in a request whose session is `session`."""
+    async with app.test_request_context("/"):
+        if session is not None:
+            quart.session[asfquart.APP.app_id] = session
+        held = access.roles()
+        return {role for role in Role if held.holds(uid, role)}
+
+
+def _login(uid: str, roles: list[str], **more) -> dict:
+    """A session as the test login writes it (`e2e_login` in app/client/routes.py)."""
+    return {"uid": uid, "metadata": {access.E2E_ROLES_KEY: roles}, **more}
 
 
 @pytest.fixture
@@ -37,45 +45,44 @@ def read(monkeypatch) -> None:
 
 
 @pytest.mark.parametrize(("uid", "role"), [("ada", Role.SECRETARY), ("bob", Role.ADMIN)])
-def test_a_uid_the_directory_read_holds_its_role_and_no_other(app, read, uid, role):
-    assert access.roles_of(_session(uid)) == {role}
+async def test_a_uid_the_directory_read_holds_its_role_and_no_other(app, read, uid, role):
+    assert await _held(app, uid) == {role}
 
 
-def test_a_uid_the_directory_did_not_read_holds_nothing(app, read):
-    assert access.roles_of(_session("zed")) == frozenset()
+async def test_a_uid_the_directory_did_not_read_holds_nothing(app, read):
+    assert await _held(app, "zed") == set()
 
 
-def test_what_the_session_says_of_tooling_and_root_grants_nothing(app, read):
+async def test_what_the_session_says_of_tooling_and_root_grants_nothing(app, read, monkeypatch):
     """An admin is a member of LDAP's `cn=tooling` or `cn=infrastructure-root`, as the directory reads them, and not
     whoever the session names a member of the PMC or root."""
-    assert access.roles_of(_session("zed", committees=["tooling"])) == frozenset()
-    assert access.roles_of(_session("zed", is_root=True)) == frozenset()
+    monkeypatch.setenv("DIRECTORY_E2E", "1")
+    assert await _held(app, "zed", session={"uid": "zed", "pmcs": ["tooling"], "isRoot": True}) == set()
 
 
-def test_the_test_login_grants_nothing_unless_e2e_is_on(app, monkeypatch):
+async def test_the_test_login_grants_nothing_unless_e2e_is_on(app, monkeypatch):
     monkeypatch.delenv("DIRECTORY_E2E", raising=False)
-    assert access.roles_of(_session("zed", e2e_roles=["secretary"])) == frozenset()
+    assert await _held(app, "zed", session=_login("zed", ["secretary"])) == set()
 
     monkeypatch.setenv("DIRECTORY_E2E", "1")
-    assert access.roles_of(_session("zed", e2e_roles=["secretary"])) == {Role.SECRETARY}
+    assert await _held(app, "zed", session=_login("zed", ["secretary"])) == {Role.SECRETARY}
 
 
-def test_a_name_that_is_not_a_role_the_directory_gives_is_ignored(app, monkeypatch):
+async def test_the_test_login_grants_its_roles_to_its_own_uid_alone(app, read, monkeypatch):
     monkeypatch.setenv("DIRECTORY_E2E", "1")
-    assert access.roles_of(_session("zed", e2e_roles=["director", "nobody", "admin"])) == {Role.ADMIN}
+
+    assert await _held(app, "zed", session=_login("amy", ["admin"])) == set()
+    # beside what the directory read, not in place of it
+    assert await _held(app, "ada", session=_login("ada", ["admin"])) == {Role.SECRETARY, Role.ADMIN}
 
 
-def test_the_refusal_names_every_role_that_would_have_done():
-    assert (
-        access.role_refusal([Role.SECRETARY], "edit the directory")
-        == "Only users with role 'secretary' can edit the directory"
-    )
-    assert (
-        access.role_refusal([Role.SECRETARY, Role.ADMIN], "look")
-        == "Only users with role 'secretary' or 'admin' can look"
-    )
+async def test_a_name_that_is_not_a_role_the_directory_gives_is_ignored(app, monkeypatch):
+    monkeypatch.setenv("DIRECTORY_E2E", "1")
+    assert await _held(app, "zed", session=_login("zed", ["director", "nobody", "admin"])) == {Role.ADMIN}
 
 
-def test_require_role_wants_at_least_one_role():
-    with pytest.raises(ValueError, match="at least one role"):
-        access.require_role(to="do anything")
+async def test_outside_a_request_the_test_login_grants_nothing(app, read, monkeypatch):
+    """A task asks the roles with no session to read: it gets the directory's alone."""
+    monkeypatch.setenv("DIRECTORY_E2E", "1")
+    held = access.roles()
+    assert held.holds("ada", Role.SECRETARY) and not held.knows("zed")

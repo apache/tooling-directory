@@ -90,9 +90,10 @@ here runs it), use `make container-pytest` for the question you have.
   (`app/roster/client.py`), and what it does besides answering is in `app/tasks.py`.
 - API routes are on the shared `API` blueprint of `asfauthz.quart.api`, which brings
   the guard and the answers to an error.
-- Roles: the directory reads who holds them (`app/directory/roles.py`); the API's
-  routes check them with `asfauthz.quart.access.require_role`, and the pages with
-  `app/access.py`, which the test login can grant to (`DIRECTORY_E2E`).
+- Roles: the directory reads who holds them (`app/directory/roles.py`), and
+  `app/access.py` registers that source, with what the test login grants beside it
+  (`DIRECTORY_E2E`), as the one the API and the pages ask. Both check with
+  `asfauthz.quart.access.require_role`.
   Every mutating route carries `require_role(..., to="...")`, and so does every
   route that reads the directory.
 - Database: add models in `app/db/models.py` plus a sequential Alembic
