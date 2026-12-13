@@ -40,7 +40,7 @@ describe('the committer search', () => {
     expect(jorn.textContent).toContain('jorn');
     // a uid with no public name is shown as itself
     expect(within(found).getByRole('link', { name: /bob/ }).getAttribute('href')).toBe('/people/bob');
-    expect(screen.getByRole('status').textContent).toContain('2 accounts found');
+    expect(screen.getByRole('status').textContent).toContain('2 accounts found for or');
   });
 
   it('asks nothing for one letter', async () => {
@@ -54,12 +54,33 @@ describe('the committer search', () => {
     expect(screen.queryByRole('list', { name: 'Accounts found' })).toBeNull();
   });
 
-  it('says it found nobody, and what it looked at', async () => {
+  it('says it found nobody, and what it looked at, and offers to start again', async () => {
     render(PeopleSearch, { api: answering([]), pause: 0 });
 
     await type('zzzz');
-
     expect(await screen.findByText('No account matches “zzzz”')).toBeTruthy();
+
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Clear the search' }));
+    const field = screen.getByLabelText('Apache ID or name') as HTMLInputElement;
+    expect(field.value).toBe('');
+    expect(document.activeElement).toBe(field);
+    expect(screen.queryByText(/No account matches/)).toBeNull();
+  });
+
+  it('names the term it searched, and not one typed since that is still on its way', async () => {
+    const api = {
+      search: vi.fn(async (term: string) =>
+        term === 'xyzq' ? json([]) : new Promise<Response>(() => undefined)
+      )
+    } satisfies SearchApi;
+    render(PeopleSearch, { api, pause: 0 });
+
+    await type('xyzq');
+    await screen.findByText('No account matches “xyzq”');
+    await userEvent.setup().type(screen.getByLabelText('Apache ID or name'), '{Backspace}');
+    await vi.waitFor(() => expect(api.search).toHaveBeenCalledWith('xyz'));
+
+    expect(screen.queryByText('No account matches “xyz”')).toBeNull();
   });
 
   it('says a full page is a first page, to be narrowed', async () => {
@@ -140,5 +161,30 @@ describe('the committer search', () => {
     await new Promise((settle) => setTimeout(settle, 20));
 
     expect(screen.queryByText(/cannot search just now/)).toBeNull();
+  });
+
+  it('lets no request that never arrived cover what the term in the field found', async () => {
+    let fail: (error: Error) => void = () => undefined;
+    const api = {
+      search: vi.fn(async (term: string) =>
+        term === 'jo'
+          ? new Promise<Response>((_resolve, reject) => {
+              fail = reject;
+            })
+          : json([{ uid: 'jorn', name: 'Jessica Orn' }])
+      )
+    } satisfies SearchApi;
+    render(PeopleSearch, { api, pause: 0 });
+
+    await type('jo');
+    await vi.waitFor(() => expect(api.search).toHaveBeenCalledWith('jo'));
+    await type('r');
+    await screen.findByRole('link', { name: /Jessica Orn/ });
+
+    fail(new TypeError('Failed to fetch'));
+    await new Promise((settle) => setTimeout(settle, 20));
+
+    expect(screen.queryByText(/cannot search just now/)).toBeNull();
+    expect(screen.getByRole('link', { name: /Jessica Orn/ })).toBeTruthy();
   });
 });

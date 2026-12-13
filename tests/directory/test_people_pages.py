@@ -47,11 +47,19 @@ async def world(running_app, monkeypatch, bat):
         member=[person_dn("jorn")],
         owner=[person_dn("jorn")],
     )
+    # a member and not an owner, so that Owner is seen to mark the one group and not every group
+    server.put(f"cn=arbustum,{PROJECTS}", objectClass=["groupOfNames"], cn=["arbustum"], member=[person_dn("jorn")])
     server.put(f"cn=pmc-chairs,{SERVICES}", objectClass=["groupOfNames"], cn=["pmc-chairs"], member=[person_dn("jorn")])
     async with running_app.app_context():
         await people.refresh()
     bat.standings["jorn"] = "emeritus"
     return bat
+
+
+def _within(page: str, testid: str) -> str:
+    """The element the page marks `data-testid=testid`, up to the end of the list it is."""
+    start = page.index(f'data-testid="{testid}"')
+    return page[start : page.index("</ul>", start)]
 
 
 def _text(page: str) -> str:
@@ -74,8 +82,11 @@ async def test_anyone_signed_in_reads_a_person_s_page(authenticated_client, worl
     assert "Jessica Orn" in text
     assert "An emeritus member of the Foundation." in text and "Emeritus" in text
     assert 'href="mailto:jorn@example.org"' in page
-    assert re.search(r"whimsy\s*</span>\s*<span class=\"bat-office\">Owner</span>", page)
-    assert "pmc-chairs" in text
+    projects = _within(page, "person-projects")
+    assert re.search(r"whimsy\s*</span>\s*<span class=\"bat-office\">Owner</span>", projects)
+    assert re.search(r"arbustum\s*</span>\s*</li>", projects), "a group jorn does not own is not marked Owner"
+    # asked of the list: the hint above it names cn=pmc-chairs whatever the account is in
+    assert "pmc-chairs" in _text(_within(page, "person-services"))
 
 
 async def test_the_directory_asks_bat_with_its_jwt(authenticated_client, world) -> None:

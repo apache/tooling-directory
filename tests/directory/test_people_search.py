@@ -23,14 +23,16 @@ import pytest
 
 from app.directory import people
 
+# Each rank's uid sorts before the rank above it, so an order by uid alone would be wrong: abe holds "zed" inside a
+# word, bob has a word that starts with it, and zed and zedd start with it.
 ACCOUNTS = {
     person.uid: person
     for person in (
-        people.Person("zed", "Zoë Ångström", ("zed@example.net",)),
         people.Person("zedd", "Zed Two", ()),
-        people.Person("amy", "Amy Zedekiah", ()),
-        people.Person("mia", "Mia Lazed", ()),
-        people.Person("bob", None, ()),
+        people.Person("zed", "Zoë Ångström", ("zed@example.net",)),
+        people.Person("bob", "Bob Zedekiah", ()),
+        people.Person("abe", "Abe Lazed", ()),
+        people.Person("cat", None, ()),
     )
 }
 
@@ -51,8 +53,8 @@ async def test_anyone_signed_in_finds_accounts_by_uid_or_name_ranked(authenticat
     status, found = await _search(client, "zed")
 
     assert status == 200
-    # the uid itself, a uid that starts with it, a name with a word that does, then a name that only holds it
-    assert [person["uid"] for person in found] == ["zed", "zedd", "amy", "mia"]
+    # uids that start with it, the uid itself first; then a name with a word that does; then a name that only holds it
+    assert [person["uid"] for person in found] == ["zed", "zedd", "bob", "abe"]
 
 
 async def test_the_answer_is_a_uid_and_a_public_name_and_never_an_address(authenticated_client, known) -> None:
@@ -104,3 +106,23 @@ async def test_without_a_session_the_search_is_refused(running_app, known) -> No
     assert rules.get("/api/directory/search") == "api.directory_search"
 
     assert (await running_app.test_client().get("/api/directory/search?q=zed")).status_code == 403
+
+
+def test_the_accounts_are_folded_once_a_reading_and_not_once_a_search(monkeypatch) -> None:
+    folded: list[str] = []
+    real = people._folded
+    monkeypatch.setattr(people, "_folded", lambda text: folded.append(text) or real(text))
+    monkeypatch.setattr(people, "_FOLDED", people._Folded())
+    monkeypatch.setattr(people, "known", lambda: ACCOUNTS)
+
+    people.search("zed")
+    first = len(folded)
+    people.search("bob")
+    # the term, and nothing of the accounts
+    assert len(folded) - first == 1
+
+    again = dict(ACCOUNTS)
+    monkeypatch.setattr(people, "known", lambda: again)
+    people.search("zed")
+    # another reading is folded anew: each uid and each name, and the term
+    assert len(folded) - first - 1 == 2 * len(again) + 1

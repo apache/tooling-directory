@@ -114,8 +114,9 @@ The roster's page of a person (`/roster/people/<uid>`) reads the name and the gr
 
 The directory's own pages of people are open to anyone signed in, as Whimsy's committer search and person page
 are to any committer (`app/client/people.py`). `/people` searches by uid or public name, through
-`/api/directory/search`, which answers no address. `/people/<uid>` shows the account as LDAP holds it - the name,
-the addresses, the project groups and the two service groups - and the person's standing, which BAT core reads
+`/api/directory/search`, which answers no address. `/people/<uid>` shows the account as the directory reads it - the
+name, the apache.org address every account has and any other LDAP holds, the project groups and the two service
+groups - and the person's standing, which BAT core reads
 from members.txt and answers the directory alone (`GET /api/people/<uid>/standing`, `app.agenda.client`) until
 Secretary records answers it. The person's legal name and members.txt's addresses are not on it: for the person and
 the Secretaries, it links to their BAT profile, at `agenda.public_url`.

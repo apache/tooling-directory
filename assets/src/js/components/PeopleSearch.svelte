@@ -23,6 +23,8 @@
 
   let term = $state('');
   let found: Found[] | undefined = $state(undefined);
+  /** the term whose answer `found` is: the field may hold another by now */
+  let shown = $state('');
   let failed: string | undefined = $state(undefined);
   let searches = 0;
   let waiting: ReturnType<typeof setTimeout> | undefined;
@@ -49,6 +51,7 @@
       const next = (await response.json()) as Found[];
       if (searched === searches) {
         found = next;
+        shown = wanted;
         failed = undefined;
       }
     } catch (e) {
@@ -56,6 +59,14 @@
         failed = `The directory cannot search just now: ${e}`;
       }
     }
+  };
+
+  let field: HTMLInputElement | undefined = $state(undefined);
+
+  const clear = () => {
+    term = '';
+    typed();
+    field?.focus();
   };
 
   const typed = () => {
@@ -75,6 +86,7 @@
     spellcheck={false}
     aria-describedby="people-search-hint"
     bind:value={term}
+    bind:inner={field}
     oninput={typed} />
   <p class="bat-roster-hint" id="people-search-hint">
     At least {FEWEST_LETTERS} letters. Case and accents do not matter.
@@ -88,14 +100,19 @@
   {/if}
 
   <p class="visually-hidden" role="status">
-    {#if found !== undefined}{found.length === 1 ? '1 account found' : `${found.length} accounts found`}{/if}
+    {#if found !== undefined && failed === undefined}
+      {found.length === 1 ? `1 account found for ${shown}` : `${found.length} accounts found for ${shown}`}
+    {/if}
   </p>
 
   {#if found !== undefined && failed === undefined}
     {#if found.length === 0}
       <div class="bat-empty">
-        <b>No account matches “{asked}”</b>
+        <b>No account matches “{shown}”</b>
         The search looks at Apache IDs and the public names LDAP holds.
+        <div class="mt-2">
+          <Button color="secondary" outline size="sm" onclick={clear}>Clear the search</Button>
+        </div>
       </div>
     {:else}
       <ul class="list-unstyled bat-people-found" aria-label="Accounts found">

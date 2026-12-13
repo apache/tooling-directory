@@ -58,19 +58,17 @@
                   Not a member of the Foundation.
                 {% endif %}
               </dd>
+              {# every account has its apache.org address, first, and then the one LDAP holds where it is another
+                 (app/directory/ldap.py) #}
               <dt class="bat-office">Email</dt>
               <dd class="mb-0">
-                {% if person.mail %}
-                  <ul class="list-unstyled mb-0">
-                    {% for address in person.mail %}
-                      <li>
-                        <a href="mailto:{{ address }}">{{ address }}</a>
-                      </li>
-                    {% endfor %}
-                  </ul>
-                {% else %}
-                  <span class="text-muted">LDAP holds no address for the account.</span>
-                {% endif %}
+                <ul class="list-unstyled mb-0">
+                  {% for address in person.mail %}
+                    <li>
+                      <a href="mailto:{{ address }}">{{ address }}</a>
+                    </li>
+                  {% endfor %}
+                </ul>
               </dd>
             </dl>
             {% if bat_profile %}

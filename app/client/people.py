@@ -23,6 +23,7 @@ stay on their BAT profile, which the page links to for them and the Secretaries.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Final
 
@@ -55,20 +56,29 @@ async def person(uid: str) -> str | tuple[str, int]:
     if found is None:
         quart.abort(404)
 
+    # asked together: each may wait for its own timeout, and the page for the longer of the two, not their sum
+    asked_groups, asked_standing = await asyncio.gather(
+        people.groups_of(found.uid), agenda.standing(found.uid), return_exceptions=True
+    )
+
     groups: people.Groups | None = None
-    try:
-        groups = await people.groups_of(found.uid)
-    except (bonsai.LDAPError, OSError) as ex:
+    if isinstance(asked_groups, (bonsai.LDAPError, OSError)):
         # the uid and why, never a name: the application log names no person's name or address (AGENTS.md)
-        _LOGGER.error("directory: cannot read the groups of %s for their page: %s", found.uid, ex)
+        _LOGGER.error("directory: cannot read the groups of %s for their page: %s", found.uid, asked_groups)
+    elif isinstance(asked_groups, BaseException):
+        raise asked_groups
+    else:
+        groups = asked_groups
 
     standing: agenda.Standing | None = None
     standing_known = True
-    try:
-        standing = await agenda.standing(found.uid)
-    except (agenda.UnavailableError, agenda.RefusedError) as ex:
+    if isinstance(asked_standing, (agenda.UnavailableError, agenda.RefusedError)):
         standing_known = False
-        _LOGGER.warning("directory: BAT cannot say the standing of %s: %s", found.uid, ex)
+        _LOGGER.warning("directory: BAT cannot say the standing of %s: %s", found.uid, asked_standing)
+    elif isinstance(asked_standing, BaseException):
+        raise asked_standing
+    else:
+        standing = asked_standing
 
     public = config.get().agenda.public_url
     own_record = reader.uid == found.uid or reader.has_role(Role.SECRETARY)
