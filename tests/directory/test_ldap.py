@@ -568,40 +568,57 @@ def _unopened() -> Any:
     return ldap._ReadableConnection(bonsai.LDAPClient("ldap://127.0.0.1:1"))
 
 
-class _Found:
-    """A connection whose search answers one group, bound to `conn` as bonsai binds what a search answers."""
+def _answering(monkeypatch: pytest.MonkeyPatch) -> list[bonsai.LDAPEntry]:
+    """bonsai's own search, answering one group bound to the connection asked, as bonsai binds what a search answers:
+    two members, and an attribute named as LDAP may name it."""
+    answered: list[bonsai.LDAPEntry] = []
 
-    def __init__(self, conn: Any) -> None:
-        self.entry = bonsai.LDAPEntry("cn=arbustum,ou=project,ou=groups,dc=apache,dc=org", conn)
-        self.entry["member"] = ["uid=bt,ou=people,dc=apache,dc=org"]
+    async def search(self: Any, *_args: Any, **_kwargs: Any) -> list[bonsai.LDAPEntry]:
+        entry = bonsai.LDAPEntry("cn=arbustum,ou=project,ou=groups,dc=apache,dc=org", self)
+        entry["member"] = ["uid=bt,ou=people,dc=apache,dc=org", "uid=rwest,ou=people,dc=apache,dc=org"]
+        entry["Owner"] = ["uid=bt,ou=people,dc=apache,dc=org"]
+        answered.append(entry)
+        return [entry]
 
-    async def search(self, *_args: Any, **_kwargs: Any) -> list[bonsai.LDAPEntry]:
-        return [self.entry]
+    monkeypatch.setattr(bonsai.asyncio.AIOLDAPConnection, "search", search, raising=False)
+    return answered
+
+
+def _held(entry: bonsai.LDAPEntry) -> dict[str, list[str]]:
+    return {name: [str(value) for value in values] for name, values in entry.items() if name != "dn"}
 
 
 @pytest.mark.parametrize("write", ["modify", "rename", "delete"])
 async def test_in_dev_mode_an_entry_a_search_answers_can_send_no_write_of_its_own(monkeypatch, write) -> None:
-    """`LDAPEntry.modify` and `.rename` send from the entry, round `Connection`: an entry bound to no connection has
-    nothing to send them with (#25)."""
+    """`LDAPEntry.modify` and `.rename` send from the entry, round every guard on the connection: an entry bound to no
+    connection has nothing to send them with (#25). Whoever searches: `Connection`, or the connection itself."""
     _dev_mode(monkeypatch, True)
-    found = _Found(_unopened())
+    answered = _answering(monkeypatch)
+    conn = _unopened()
 
-    [entry] = await ldap.Connection(cast("Any", found)).search("ou=project,ou=groups,dc=apache,dc=org", None, [])
+    [through_connection] = await ldap.Connection(conn).search("ou=project,ou=groups,dc=apache,dc=org", None, [])
+    [through_bonsai] = await conn.search("ou=project,ou=groups,dc=apache,dc=org")
 
-    assert (str(entry.dn), list(entry["member"])) == (str(found.entry.dn), list(found.entry["member"]))
-    calls = {"modify": entry.modify, "rename": lambda: entry.rename("cn=x,dc=apache,dc=org"), "delete": entry.delete}
-    with pytest.raises(ValueError, match="LDAPConnection is not set"):
-        calls[write]()
+    for entry in (through_connection, through_bonsai):
+        assert (str(entry.dn), _held(entry)) == (str(answered[0].dn), _held(answered[0]))
+        assert entry["owner"] == entry["Owner"], "found whatever the case it is asked in, as bonsai's own"
+        calls = {
+            "modify": entry.modify,
+            "rename": lambda e=entry: e.rename("cn=x,dc=apache,dc=org"),
+            "delete": entry.delete,
+        }
+        with pytest.raises(ValueError, match="LDAPConnection is not set"):
+            calls[write]()
 
 
 async def test_outside_dev_mode_an_entry_a_search_answers_is_the_one_bonsai_answered(monkeypatch) -> None:
     """The directory's own writes are made of the entries it read, and need their connection."""
     _dev_mode(monkeypatch, False)
-    found = _Found(_unopened())
+    answered = _answering(monkeypatch)
 
-    [entry] = await ldap.Connection(cast("Any", found)).search("ou=project,ou=groups,dc=apache,dc=org", None, [])
+    [entry] = await ldap.Connection(_unopened()).search("ou=project,ou=groups,dc=apache,dc=org", None, [])
 
-    assert entry is found.entry
+    assert entry is answered[0]
 
 
 @pytest.mark.parametrize(
@@ -610,17 +627,21 @@ async def test_outside_dev_mode_an_entry_a_search_answers_is_the_one_bonsai_answ
         lambda conn: conn.add(bonsai.LDAPEntry("cn=x,dc=apache,dc=org")),
         lambda conn: conn.delete("cn=x,dc=apache,dc=org"),
         lambda conn: conn.modify_password("uid=bt,ou=people,dc=apache,dc=org", "new"),
+        lambda conn: conn.paged_search("dc=apache,dc=org", 2, page_size=10),
+        lambda conn: conn.virtual_list_search("dc=apache,dc=org", 2, sort_order=["cn"]),
     ],
-    ids=["add", "delete", "modify_password"],
+    ids=["add", "delete", "modify_password", "paged_search", "virtual_list_search"],
 )
 @pytest.mark.parametrize("dev_mode", [True, False])
 async def test_in_dev_mode_bonsai_s_own_connection_sends_no_write(monkeypatch, write, dev_mode) -> None:
-    """A caller holding the connection itself, and `LDAPEntry.delete`, which asks it, write past `Connection` (#25)."""
+    """A caller holding the connection itself, and `LDAPEntry.delete`, which asks it, write past `Connection`; and a
+    paged or virtual list search answers entries bound to it (#25). Outside dev mode each reaches bonsai, which finds
+    the connection closed."""
     _dev_mode(monkeypatch, dev_mode)
 
-    with pytest.raises(Exception) as raised:
+    with pytest.raises((ldap.NotWrittenError, bonsai.ClosedConnection)) as raised:
         result = write(_unopened())
         if asyncio.iscoroutine(result) or isinstance(result, asyncio.Future):
             await result
 
-    assert isinstance(raised.value, ldap.NotWrittenError) is dev_mode, raised.value
+    assert type(raised.value) is (ldap.NotWrittenError if dev_mode else bonsai.ClosedConnection), raised.value

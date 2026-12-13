@@ -133,9 +133,26 @@ class _ReadableConnection(AIOLDAPConnection):
         finally:
             self._stop_waiting()
 
-    # The writes that go through the connection itself rather than through `Connection`: a caller holding the raw
-    # connection, and `LDAPEntry.delete`, which asks it. `LDAPEntry.modify` and `.rename` send from the entry and only
-    # then ask the connection for the answer, so they are stopped at `Connection.search` instead.
+    # In dev mode no write leaves here, whoever holds the connection. `add`, `delete` - which `LDAPEntry.delete` asks -
+    # and `modify_password` are refused. `LDAPEntry.modify` and `.rename` send from the entry and only then ask the
+    # connection for the answer, so they are stopped where the entry comes from: `search` answers each one bound to no
+    # connection, and `paged_search` and `virtual_list_search`, whose entries bonsai binds in C, are refused. An entry
+    # given its connection back (`entry.connection = ...`) is past all of this; nothing here does that.
+    @override
+    async def search(self, *args: Any, **kwargs: Any) -> list[LDAPEntry]:
+        found = await super().search(*args, **kwargs)
+        return [_unbound(entry) for entry in found] if config.get().base.dev_mode else found
+
+    @override
+    def paged_search(self, *args: Any, **kwargs: Any) -> Any:
+        _bound_in_dev_mode("paged_search")
+        return super().paged_search(*args, **kwargs)
+
+    @override
+    def virtual_list_search(self, *args: Any, **kwargs: Any) -> Any:
+        _bound_in_dev_mode("virtual_list_search")
+        return super().virtual_list_search(*args, **kwargs)
+
     @override
     def add(self, entry: LDAPEntry, timeout: float | None = None) -> Any:
         _refused_in_dev_mode("add", entry.dn)
@@ -168,11 +185,16 @@ def _refused_in_dev_mode(operation: str, dn: object) -> None:
         raise NotWrittenError(f"dev mode writes no LDAP: {operation} of {dn} not sent")
 
 
+def _bound_in_dev_mode(operation: str) -> None:
+    if config.get().base.dev_mode:
+        raise NotWrittenError(f"dev mode writes no LDAP: {operation} answers entries a write could be sent from")
+
+
 class Connection:
     """An open LDAP connection, every operation on it bounded by `TIMEOUT_SECONDS`, one at a time. Every write the
     directory makes goes through `add` and `modify` here, which refuse it in `dev_mode`. In `dev_mode` an entry `search`
-    answers is bound to no connection, so that a write asked of the entry itself - `modify`, `rename`, `delete` - has
-    nothing to send it, and raises."""
+    answers is bound to no connection (`_ReadableConnection.search`), so that a write asked of the entry itself -
+    `modify`, `rename`, `delete` - has nothing to send it, and raises."""
 
     def __init__(self, conn: _ReadableConnection) -> None:
         self._conn = conn
@@ -180,10 +202,9 @@ class Connection:
 
     async def search(self, base: str, filter_exp: str | None, attrlist: list[str]) -> list[LDAPEntry]:
         async with self._one_at_a_time:
-            found = await self._conn.search(
+            return await self._conn.search(
                 base, LDAPSearchScope.SUBTREE, filter_exp=filter_exp, attrlist=attrlist, timeout=TIMEOUT_SECONDS
             )
-        return [_unbound(entry) for entry in found] if config.get().base.dev_mode else found
 
     async def add(self, entry: LDAPEntry) -> Any:
         _refused_in_dev_mode("add", entry.dn)
