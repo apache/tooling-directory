@@ -977,6 +977,44 @@ body.bat-drawer-open .bat-backdrop {
   border-color: color-mix(in srgb, var(--bat-navy) 25%, transparent);
 }
 
+/* A day, a hint and a done line, as BAT's roster cards set them: the audit log's dates line up as numbers, and
+   what a card says beside its table is quieter than the table. */
+.bat-roster-day {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.bat-roster-done {
+  min-height: 1.45em;
+  margin: var(--bat-space-2) 0 0;
+  color: var(--bat-done);
+  font-size: var(--bat-text-ui);
+}
+
+.bat-roster-hint {
+  color: var(--bat-muted);
+  font-size: var(--bat-text-micro);
+  margin-top: var(--bat-space-1);
+}
+
+/* The directory's audit log. An entry is a dn, whose exact characters are what identify it, so it is set as data
+   (chapter 07) and cut to its first part, the rest being the same for every group of a kind. */
+.bat-directory-entry {
+  white-space: nowrap;
+}
+
+.bat-directory-differences {
+  margin: 0;
+  padding-left: var(--bat-space-4);
+}
+
+/* A link that leaves this tool ends in an outward arrow, always (chapter 09). */
+.bat-away {
+  font-size: 0.75em;
+  margin-inline-start: 0.25em;
+  vertical-align: baseline;
+}
+
 /* ---------------------------------------------------------------------------
    Print (chapter 19): chrome does not print, a control does not print, and paper is
    white whichever theme the screen is in.

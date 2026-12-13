@@ -8,6 +8,6 @@ the ones marked *yours* are the roles you hold.
 
 ## Who can see what
 
-The directory holds personal data. For now only the Secretary can see it, and ASF
-members at large have no access. Who else may read or change it is still to be
-decided.
+The directory holds personal data. The Secretary sees it, and the admins of this tool
+see its audit log and its checks, by uid. ASF members at large have no access. Who else
+may read or change it is still to be decided.
