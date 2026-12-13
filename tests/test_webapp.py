@@ -22,7 +22,8 @@ import pytest
 import sqlalchemy
 
 from app import db
-from tests.fakes.cases import holding
+from app.directory import people
+from tests.fakes.cases import ACCOUNTS, holding, ldap_at
 
 
 async def test_the_database_is_migrated_to_head_at_startup(running_app):
@@ -112,13 +113,35 @@ async def test_a_login_grants_its_roles_to_that_session_alone(authenticated_clie
     assert (await (await plain.get("/api/me")).get_json())["roles"] == []
 
 
-async def test_the_documentation_is_refused_to_somebody_without_a_role(authenticated_client):
+async def test_the_api_asks_the_roles_the_pages_ask(authenticated_client):
+    """One source of roles for both (`access.roles`): a test login's Secretary reads the API's Secretary routes."""
+    secretary = await authenticated_client("ada", "secretary")
+    plain = await authenticated_client("zed")
+
+    assert (await secretary.get("/api/directory/comparison")).status_code == 200
+    assert (await plain.get("/api/directory/comparison")).status_code == 403
+
+
+async def test_the_documentation_is_refused_to_somebody_without_a_role(running_app, authenticated_client, monkeypatch):
+    ldap_at(monkeypatch, ACCOUNTS)
+    async with running_app.app_context():
+        await people.refresh()
     client = await authenticated_client("zed")
 
     response = await client.get("/documentation")
 
     assert response.status_code == 403
     assert "can read the documentation" in await response.get_data(as_text=True)
+
+
+async def test_a_uid_the_directory_does_not_know_is_refused_without_a_role_named(authenticated_client):
+    """As every `require_role` of asfauthz refuses it: no account here, so nothing to tell it."""
+    client = await authenticated_client("nobody-here")
+
+    for path, refusal in (("/documentation", "can read the documentation"), ("/admin/data", "can see the admin pages")):
+        response = await client.get(path)
+        assert response.status_code == 403
+        assert refusal not in await response.get_data(as_text=True)
 
 
 async def test_an_admin_can_read_the_documentation_and_holds_only_the_admin_section(authenticated_client):

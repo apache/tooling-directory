@@ -170,7 +170,7 @@ and cache.
 
 **Key directories:**
 
-- `app/access.py` and `app/models/role.py` — who holds which role, and `require_role`
+- `app/access.py` and `app/models/role.py` — who holds which role, and who is signed in to the pages
 - `app/api/routes/` — the JSON API
 - `app/client/` — the pages, and the dev-only test login
 - `app/admin/` — server status and the data browser
