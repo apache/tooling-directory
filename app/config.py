@@ -128,6 +128,24 @@ class ServiceConfig(pydantic.BaseModel):
         return origin(url)
 
 
+class AgendaConfig(ServiceConfig):
+    public_url: str | None = None
+    """Where readers reach BAT, `https://host` - not `url`, which is where this service asks it and may be a
+    loopback address. A person on the directory's pages links to their profile there; None, and nobody is linked."""
+
+    @pydantic.field_validator("public_url")
+    @classmethod
+    def _an_https_origin(cls, url: str | None) -> str | None:
+        from asfauthz.quart.service_settings import origin  # see setup_app_config, on importing it here
+
+        if url is None:
+            return None
+        checked = origin(url)
+        if not checked.startswith("https://"):
+            raise ValueError(f"{url!r} is not https: it is linked from the directory's pages, which are")
+        return checked
+
+
 class RosterConfig(ServiceConfig):
     of_record: bool = False
     """Whether the roster record is the thing of record, as the roster's own `roster.of_record` says - set the two
@@ -153,7 +171,7 @@ class AppConfig(pydantic.BaseModel):
     pubsub: PubSubConfig | None = None
     ldap: LDAPConfig | None = None
     """LDAP, which the directory reads and writes; None for an instance with none, which reads nothing."""
-    agenda: ServiceConfig
+    agenda: AgendaConfig
     """Where BAT core answers: its keys are read there to check the JWTs it signs."""
     roster: RosterConfig
     """Where the roster answers: the directory reads its change log, its record and its bodies there

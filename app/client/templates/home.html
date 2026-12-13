@@ -8,6 +8,12 @@
   Directory
 {% endblock page_title %}
 
+{% block page_subtitle %}
+  {% if current_user and current_user.has_any_role(audit_roles) %}
+    <span class="text-muted align-middle">Changes to LDAP's groups and accounts, as the directory made or saw them, and what in LDAP does not hold together.</span>
+  {% endif %}
+{% endblock page_subtitle %}
+
 {% block content %}
   {% if current_user %}
     {# The island turns these into a sentence (assets/src/js/components/RoleSummary.svelte).
@@ -17,12 +23,17 @@
          class="mb-4"
          data-uid="{{ current_user.uid }}"
          data-roles='{{ current_user.sorted_roles | tojson }}'></div>
-    {% if current_user.has_any_role(editor_roles) %}
-      <p data-testid="directory-placeholder">The directory will be here.</p>
+    {% if current_user.has_any_role(audit_roles) %}
+      {# The islands read these (assets/src/js/pages/home.ts): whether to ask for names, which the page
+         shows the Secretary alone, and where a person's profile is, if anywhere. #}
+      <div id="directory-audit"
+           data-names="{{ 'yes' if names else 'no' }}"
+           data-profiles="{{ profiles or '' }}"></div>
+      <div id="directory-consistency"></div>
     {% else %}
       <p data-testid="no-access">
-        The directory holds personal data. For now only the Secretary can see it. Ask the
-        Secretary if you should be able to.
+        The directory holds personal data. Only the Secretary and the admins of this tool can see it.
+        Ask the Secretary if you should be able to.
       </p>
     {% endif %}
   {% else %}

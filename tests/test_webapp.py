@@ -50,13 +50,20 @@ async def test_the_test_login_does_not_exist_outside_the_e2e_harness(running_app
     assert response.status_code == 404
 
 
-async def test_home_shows_the_directory_to_a_secretary(authenticated_client):
+async def test_home_shows_the_directory_to_a_secretary_with_names(authenticated_client, app_config, monkeypatch):
     client = await authenticated_client("ada", "secretary")
 
     page = await (await client.get("/")).get_data(as_text=True)
 
     assert "data-roles='[\"secretary\"]'" in page
-    assert 'data-testid="directory-placeholder"' in page
+    assert re.search(r'id="directory-audit"\s+data-names="yes"', page)
+    # with no public url for BAT, nobody is linked: its url is where the directory asks it, not where a reader can
+    assert 'data-profiles=""' in page
+    assert 'id="directory-consistency"' in page
+
+    monkeypatch.setattr(app_config.agenda, "public_url", "https://agenda.example.org")
+    page = await (await client.get("/")).get_data(as_text=True)
+    assert 'data-profiles="https://agenda.example.org/users/"' in page
 
 
 async def test_home_tells_somebody_without_a_role_why_there_is_no_directory(authenticated_client):
@@ -65,7 +72,7 @@ async def test_home_tells_somebody_without_a_role_why_there_is_no_directory(auth
     page = await (await client.get("/")).get_data(as_text=True)
 
     assert 'data-testid="no-access"' in page
-    assert 'data-testid="directory-placeholder"' not in page
+    assert 'id="directory-audit"' not in page
 
 
 def _sidebar(page: str) -> str:
@@ -221,13 +228,15 @@ async def test_an_unknown_page_is_a_404_page(running_app):
     assert 'data-testid="error-message"' in await response.get_data(as_text=True)
 
 
-async def test_an_admin_does_not_see_the_directory(authenticated_client):
-    """Admin is the Tooling PMC and infra root, who keep the tool running and do not read the directory."""
+async def test_an_admin_sees_the_audit_log_and_the_checks_and_no_names(authenticated_client):
+    """Admin is the Tooling PMC and infra root, who keep the tool running: they read the audit log, to find and
+    settle a change made round the directory, and no other personal field (AGENTS.md) - so the page asks no names."""
     client = await authenticated_client("zed", roles="admin")
 
     page = await (await client.get("/")).get_data(as_text=True)
 
-    assert 'data-testid="no-access"' in page
+    assert re.search(r'id="directory-audit"\s+data-names="no"', page)
+    assert 'data-testid="no-access"' not in page
 
 
 @pytest.mark.parametrize("path", ["/admin/server-status", "/admin/data"])

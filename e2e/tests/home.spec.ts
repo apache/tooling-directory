@@ -11,13 +11,13 @@ test('somebody signed out is offered a sign-in', async ({ page }) => {
   await expect(page.getByTestId('role-summary')).toHaveCount(0);
 });
 
-test('a secretary who signs in sees who they are and where the directory will be', async ({ page }) => {
+test('a secretary who signs in sees who they are, and the directory', async ({ page }) => {
   await page.goto('/e2e/login/home-secretary?roles=secretary');
 
   await expect(page).toHaveURL(/\/$/);
   // drawn by the island, so this also says the bundle loaded and ran under the CSP
   await expect(page.getByTestId('role-summary')).toHaveText('Signed in as home-secretary, with Secretary.');
-  await expect(page.getByTestId('directory-placeholder')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Every change' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Documentation' })).toBeVisible();
 
   await page.screenshot({ path: 'screenshots/home-secretary.png', fullPage: true });
@@ -28,5 +28,5 @@ test('somebody without a role is told why there is no directory', async ({ page 
 
   await expect(page.getByTestId('role-summary')).toHaveText(/with no role in this tool\./);
   await expect(page.getByTestId('no-access')).toBeVisible();
-  await expect(page.getByTestId('directory-placeholder')).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Every change' })).toHaveCount(0);
 });

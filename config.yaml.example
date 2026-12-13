@@ -35,6 +35,8 @@ logging:
 # keys published at its url. Plain http only to a loopback address (127.0.0.1, [::1]).
 agenda:
   url: https://localhost:4400                   # required
+  # where readers reach BAT: a person on the directory's pages links to their profile there
+  public_url: https://agenda.apache.org         # default: none, and nobody is linked
 roster:
   url: https://localhost:4400                   # required: BAT runs the roster until it moves out
   # set together with the roster's own roster.of_record
