@@ -125,18 +125,21 @@
           (function() {
               const menu = document.querySelector('.bat-menu-btn');
 
-              // Opening moves focus to the drawer's first link, and closing returns it to the
-              // button that opened it, so a keyboard is never left behind the drawer. The closed
-              // drawer is out of the tab order through its CSS (visibility).
+              // Opening moves focus to the drawer's first link and makes the page behind it inert, so
+              // neither the keyboard nor a screen reader wanders under the backdrop; closing returns
+              // focus to the button that opened it. The closed drawer is out of the tab order through
+              // its CSS (visibility). Nothing changes when the drawer is already as asked: Escape
+              // pressed anywhere with the drawer closed must not take the focus to the menu button.
               function setDrawer(open) {
                   if (document.body.classList.contains('bat-drawer-open') === open) {
                       return;
                   }
                   document.body.classList.toggle('bat-drawer-open', open);
+                  document.querySelector('.main-container')?.toggleAttribute('inert', open);
                   menu?.setAttribute('aria-expanded', String(open));
                   if (open) {
                       document.querySelector('.sidebar .sidebar-link')?.focus();
-                  } else if (menu?.checkVisibility()) {
+                  } else if (menu?.checkVisibility?.() ?? menu?.offsetParent) {
                       menu.focus();
                   }
               }
@@ -158,8 +161,16 @@
               menu?.addEventListener('click', function() {
                   setDrawer(!document.body.classList.contains('bat-drawer-open'));
               });
+              // a dialog open over the page answers its own Escape
               document.addEventListener('keydown', function(event) {
-                  if (event.key === 'Escape') {
+                  if (event.key === 'Escape' && !document.body.classList.contains('modal-open')) {
+                      setDrawer(false);
+                  }
+              });
+              // from the large breakpoint there is no drawer: one left open as the window widens would
+              // leave the backdrop over the page and the page inert under it
+              window.matchMedia('(width >= 992px)').addEventListener('change', function(event) {
+                  if (event.matches) {
                       setDrawer(false);
                   }
               });

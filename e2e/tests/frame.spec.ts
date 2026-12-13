@@ -61,6 +61,45 @@ test('on a phone the sidebar is a drawer behind the menu button', async ({ page 
   await expect(menu).toHaveAttribute('aria-expanded', 'false');
   await expect(menu).toBeFocused();
   await expect(sidebar).not.toBeInViewport();
+
+  // and with the drawer closed, Escape anywhere on the page leaves the focus where it is
+  const brand = page.locator('.bat-drawer-brand');
+  await brand.focus();
+  await page.keyboard.press('Escape');
+  await expect(brand).toBeFocused();
+});
+
+test('the page behind an open drawer is out of reach, and comes back as it closes', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/e2e/login/frame-inert?roles=secretary');
+  const column = page.locator('.main-container');
+  // a link of the page, and whether it can take the focus
+  const focusable = () =>
+    page.evaluate(() => {
+      const link = document.querySelector<HTMLElement>('.main-container a[href]')!;
+      link.focus();
+      return document.activeElement === link;
+    });
+
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await expect(column).toHaveAttribute('inert', '');
+  expect(await focusable()).toBe(false);
+
+  await page.locator('.bat-backdrop').click({ position: { x: 360, y: 400 } });
+  await expect(column).not.toHaveAttribute('inert', '');
+  expect(await focusable()).toBe(true);
+});
+
+test('a drawer open as the window widens past the breakpoint closes, and the page is usable', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/e2e/login/frame-widen?roles=secretary');
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await expect(page.locator('.main-container')).toHaveAttribute('inert', '');
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  await expect(page.locator('.bat-backdrop')).toBeHidden();
+  await expect(page.locator('.main-container')).not.toHaveAttribute('inert', '');
 });
 
 test('the frame takes the dark palette the machine asks for', async ({ page }) => {
