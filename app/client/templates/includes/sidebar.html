@@ -38,6 +38,10 @@
   <div class="overflow-y-auto pb-4 overflow-x-hidden">
     <div class="nav d-flex flex-column">
       {{ sidebar_link('client.home', 'bi-house-door', 'Home') }}
+      {% if current_user %}
+        {# the people glyph: chapter 06 gives it to who a record names #}
+        {{ sidebar_link('client.people_search', 'bi-people', 'People') }}
+      {% endif %}
       {% if current_user and current_user.has_any_role(documentation_roles) %}
         {{ sidebar_link('client.documentation', 'bi-question-circle', 'Documentation') }}
       {% endif %}

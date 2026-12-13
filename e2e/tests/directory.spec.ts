@@ -1,13 +1,13 @@
 import { expect, test } from './support/fixtures';
 
 // The directory on the home page: what has changed in LDAP, how it compares with the roster, and what does not hold
-// together in it. The harness has no LDAP, so nothing has changed and nothing has run: what this walks is the three
-// answers to "why is there nothing here", who is shown names, and the flow of settling a change, with the server's
-// answers stubbed where a harness without LDAP cannot give them. The rows themselves are the component tests'
+// together in it. The harness's LDAP is in memory (e2e/serve.py), where nothing has changed, and the nightly run has
+// not run: what this walks is the answers to "why is there nothing here", who is shown names, and the flow of settling
+// a change, with the server's answers stubbed where the harness cannot give them. The rows themselves are the component tests'
 // (DirectoryAudit.component.test.ts, DirectoryConsistency.component.test.ts) and the server's
 // (tests/directory/test_directory_audit.py, tests/directory/test_directory_consistency.py).
 
-// what /api/directory/people answers where LDAP has been read; the harness has none, and answers 503
+// what /api/directory/people answers, stubbed so that each test says whom it names
 const PEOPLE = [
   { uid: 'jorn', name: 'Jessica Orn', mail: 'jorn@example.org' },
   { uid: 'dir-secretary', name: 'Đồng Lễ', mail: 'dle@example.org' }
@@ -34,10 +34,14 @@ test('the Secretary finds the directory at home, and each empty card says what w
   await expect(page.getByRole('heading', { level: 1, name: 'Directory' })).toBeVisible();
   const unexpected = page.getByRole('region', { name: 'Changed in LDAP round the roster' });
   await expect(unexpected.getByText('Nothing recorded to settle')).toBeVisible();
-  // the harness has no LDAP, and says so rather than that it compares it every night
-  await expect(page.getByRole('region', { name: 'Compared with the roster' })).toContainText('LDAP is not configured');
+  // the nightly run has not run since the harness started, and says when it will
+  await expect(page.getByRole('region', { name: 'Compared with the roster' })).toContainText(
+    'Not compared since the directory started'
+  );
   await expect(page.getByRole('region', { name: 'Every change' })).toContainText('No changes recorded');
-  await expect(page.getByRole('region', { name: 'Checked within LDAP' })).toContainText('LDAP is not configured');
+  await expect(page.getByRole('region', { name: 'Checked within LDAP' })).toContainText(
+    'Not checked since the directory started'
+  );
   await page.screenshot({ path: 'screenshots/directory.png', fullPage: true });
 });
 
@@ -55,9 +59,8 @@ test('the Secretary keeps a change made round the roster, and the log says who k
   await page.goto('/e2e/login/dir-secretary?roles=secretary');
 
   const round = page.getByRole('region', { name: 'Changed in LDAP round the roster' });
-  // named, and linked to the profile in BAT, which the link says it leaves for
-  const who = round.getByRole('link', { name: 'Jessica Orn (BAT)' });
-  await expect(who).toHaveAttribute('href', 'https://agenda.example.org/users/jorn');
+  // named, and linked to their page here
+  await expect(round.getByRole('link', { name: 'Jessica Orn' })).toHaveAttribute('href', '/people/jorn');
   await expect(
     round.getByRole('button', { name: 'Undo in LDAP: take sneaky off cn=pmc-chairs as a member' })
   ).toBeVisible();
@@ -76,8 +79,10 @@ test('an admin reads the audit log by uid, and the page asks for nobody’s name
   await page.goto('/e2e/login/dir-admin?roles=admin');
 
   const round = page.getByRole('region', { name: 'Changed in LDAP round the roster' });
-  await expect(round.getByRole('link', { name: 'jorn (BAT)' })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Checked within LDAP' })).toContainText('LDAP is not configured');
+  await expect(round.getByRole('link', { name: 'jorn', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Checked within LDAP' })).toContainText(
+    'Not checked since the directory started'
+  );
   expect(asked).not.toContain('/api/directory/people');
   expect(asked).toContain('/api/directory/comparison');
 });
@@ -113,9 +118,9 @@ test('a report stubbed in names its people', async ({ page }) => {
   const checked = page.getByRole('region', { name: 'Checked within LDAP' });
   await expect(checked.getByRole('row').filter({ hasText: 'cn=arbustum' })).toContainText('Arbustum, which ended');
   const outside = checked.getByRole('row').filter({ hasText: 'cn=whimsy' });
-  await expect(outside.getByRole('link', { name: 'Jessica Orn (BAT)' })).toHaveAttribute('href', 'https://agenda.example.org/users/jorn');
+  await expect(outside.getByRole('link', { name: 'Jessica Orn' })).toHaveAttribute('href', '/people/jorn');
   const closed = checked.getByRole('row').filter({ hasText: '/usr/sbin/nologin' });
-  await expect(closed.getByRole('link', { name: 'Đồng Lễ (BAT)' })).toBeVisible();
+  await expect(closed.getByRole('link', { name: 'Đồng Lễ' })).toBeVisible();
   await expect(closed).toContainText('its login shell lets nobody in, and it is not banned; still in board');
   await checked.scrollIntoViewIfNeeded();
   await checked.screenshot({ path: 'screenshots/directory-consistency.png' });

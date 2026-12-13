@@ -1,0 +1,20 @@
+{% extends "layouts/base.html" %}
+
+{# The committer search (app/client/people.py): a field and the people it finds, each a person block that links
+   to their page (assets/src/js/components/PeopleSearch.svelte). #}
+
+{% block title %}
+  People
+{% endblock title %}
+
+{% block page_title %}
+  People
+{% endblock page_title %}
+
+{% block page_subtitle %}
+  <span class="text-muted align-middle">Find an account by its Apache ID or its public name.</span>
+{% endblock page_subtitle %}
+
+{% block content %}
+  <div id="people-search"></div>
+{% endblock content %}

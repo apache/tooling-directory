@@ -23,11 +23,9 @@
     api?: DirectoryApi;
     /** the names shown for uids: the Secretary's, and none for an admin */
     names?: NamesSource;
-    /** where a person's profile is, the uid appended */
-    profiles?: string;
   }
 
-  let { api = directoryApi, names: asking = noNames, profiles }: Props = $props();
+  let { api = directoryApi, names: asking = noNames }: Props = $props();
 
   let unexpected: AuditRow[] | undefined = $state(undefined);
   let every: AuditRow[] | undefined = $state(undefined);
@@ -163,8 +161,7 @@
                   {row.settledHow} by
                   {#if row.settledBy !== null}<PersonInline
                       uid={row.settledBy}
-                      name={names[row.settledBy]}
-                      {profiles} />{:else}somebody{/if}
+                      name={names[row.settledBy]} />{:else}somebody{/if}
                 </div>
               {/if}
             </td>
@@ -172,7 +169,7 @@
               {#if row.by === BY_DIRECTORY}
                 The directory
               {:else if isPerson(row.by)}
-                <PersonInline uid={row.by} name={names[row.by]} {profiles} />
+                <PersonInline uid={row.by} name={names[row.by]} />
               {:else if row.by !== null}
                 <code class="bat-directory-entry" title={row.by}>{shortEntry(row.by)}</code>
               {:else}

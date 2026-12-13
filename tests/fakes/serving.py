@@ -34,6 +34,7 @@ from aiohttp import web
 from aiohttp.test_utils import TestServer
 from asfauthz import service_identity
 from asfauthz.service_identity import tokens
+from werkzeug.exceptions import ServiceUnavailable
 
 if TYPE_CHECKING:
     import pathlib
@@ -66,13 +67,20 @@ async def _served(app: web.Application) -> AsyncIterator[str]:
 
 class BatCore:
     """BAT core, as the directory checks its JWTs: its keys, published on loopback where the directory reads them
-    (`agenda.url`), and a JWT it signs for each request a test makes as BAT core (`bearer`). Started and closed as a
-    context manager."""
+    (`agenda.url`), and a JWT it signs for each request a test makes as BAT core (`bearer`). And the one route the
+    directory asks it, a person's standing (`app.agenda.client`), from `standings`. Started and closed as a context
+    manager."""
 
     def __init__(self, keys: pathlib.Path) -> None:
         self.url = ""
         self._ring = service_identity.KeyRing(keys, service_identity.AGENDA)
         self._stack = contextlib.AsyncExitStack()
+        self.standings: dict[str, str] = {}
+        """Where members.txt lists each uid; a uid not here is listed nowhere."""
+        self.members_txt = True
+        """Whether BAT holds members.txt: without it, the standing route answers 503."""
+        self.presented: list[str | None] = []
+        """Each standing request's `Authorization`, or None for one with none: the fake checks none."""
 
     def bearer(self, audience: str = service_identity.DIRECTORY) -> str:
         """The `Authorization` of one request as BAT core: a JWT is let in once."""
@@ -82,8 +90,15 @@ class BatCore:
         async def keys(_request: web.Request) -> web.Response:
             return json_answer(200, tokens.jwks(self._ring))
 
+        async def standing(request: web.Request) -> web.Response:
+            self.presented.append(request.headers.get("Authorization"))
+            if not self.members_txt:
+                return plain_answer(ServiceUnavailable("BAT holds no members.txt"))
+            return json_answer(200, {"standing": self.standings.get(request.match_info["uid"])})
+
         app = web.Application()
         app.router.add_get(tokens.JWKS_PATH, keys)
+        app.router.add_get("/api/people/{uid}/standing", standing)
         self.url = await self._stack.enter_async_context(_served(app))
         return self
 

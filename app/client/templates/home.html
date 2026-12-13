@@ -24,11 +24,9 @@
          data-uid="{{ current_user.uid }}"
          data-roles='{{ current_user.sorted_roles | tojson }}'></div>
     {% if current_user.has_any_role(audit_roles) %}
-      {# The islands read these (assets/src/js/pages/home.ts): whether to ask for names, which the page
-         shows the Secretary alone, and where a person's profile is, if anywhere. #}
-      <div id="directory-audit"
-           data-names="{{ 'yes' if names else 'no' }}"
-           data-profiles="{{ profiles or '' }}"></div>
+      {# The islands read this (assets/src/js/pages/home.ts): whether to ask for names, which the page
+         shows the Secretary alone. #}
+      <div id="directory-audit" data-names="{{ 'yes' if names else 'no' }}"></div>
       <div id="directory-consistency"></div>
     {% else %}
       <p data-testid="no-access">

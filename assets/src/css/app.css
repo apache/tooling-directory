@@ -1015,6 +1015,78 @@ body.bat-drawer-open .bat-backdrop {
   vertical-align: baseline;
 }
 
+/* A person, as BAT sets one (chapter 07): two lines where the person is the subject of the row - the name, and
+   the uid with their standing beneath it - and one where they are an attribute of it (PersonInline.svelte). */
+.bat-person {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  line-height: 1.35;
+  min-width: 0;
+  text-decoration: none;
+}
+
+.bat-person-name {
+  font-weight: 600;
+}
+
+.bat-person-sub {
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.bat-person-uid {
+  font-family: var(--bs-font-monospace);
+  font-size: var(--bat-text-micro);
+  color: var(--bat-muted);
+  overflow-wrap: anywhere;
+}
+
+.bat-person-status {
+  font-size: var(--bat-text-label);
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--bat-muted);
+  border: 1px solid var(--bat-rule);
+  border-radius: var(--bat-radius-sm);
+  padding: 0.1em 0.35em;
+  line-height: 1.3;
+}
+
+/* A fact about the row - an office, a role - carried by type and position rather than by a chip: chips are for
+   exceptions (chapter 02). */
+.bat-office {
+  font-family: 'Montserrat', var(--bs-font-sans-serif);
+  font-size: var(--bat-text-label);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--bat-muted);
+}
+
+/* An account's LDAP groups, as BAT's roster person page lists them: a group's cn is an identifier somebody types
+   into an LDAP query, so it is set as one. */
+.bat-ldap-cn {
+  font-family: var(--bs-font-monospace);
+  font-size: var(--bat-text-data);
+  overflow-wrap: anywhere;
+}
+
+.bat-ldap-groups {
+  padding-left: 0;
+  list-style: none;
+}
+
+.bat-ldap-groups li {
+  display: flex;
+  align-items: baseline;
+  gap: var(--bat-space-2);
+  padding: var(--bat-space-1) 0;
+}
+
 /* ---------------------------------------------------------------------------
    Print (chapter 19): chrome does not print, a control does not print, and paper is
    white whichever theme the screen is in.

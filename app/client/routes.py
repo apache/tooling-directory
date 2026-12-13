@@ -28,7 +28,7 @@ import quart
 from asfauthz.quart.access import require_role
 from asfquart import session as asf_session
 
-from app import access, config
+from app import access
 from app.models.role import AUDIT_ROLES, DOCUMENTATION_ROLES, Role
 
 from . import CLIENT
@@ -82,14 +82,13 @@ async def e2e_login(uid: str) -> werkzeug.wrappers.Response:
 @CLIENT.route("/")
 async def home() -> str:
     """The directory for the Secretary and an admin: its audit log, the comparison with the roster and the check
-    within LDAP. People are named for the Secretary alone, and linked to their profile in BAT."""
+    within LDAP. People are named for the Secretary alone, and linked to their page here (`app.client.people`)."""
     user = await access.current_user()
     return await quart.render_template(
         "home.html",
         svelte_page="home",
         audit_roles=AUDIT_ROLES,
         names=user is not None and user.has_role(Role.SECRETARY),
-        profiles=f"{public}/users/" if (public := config.get().agenda.public_url) else None,
     )
 
 

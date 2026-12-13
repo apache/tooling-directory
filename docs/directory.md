@@ -90,15 +90,16 @@ itself.
 
 | Method | Path | What it answers | Who may |
 | --- | --- | --- | --- |
-| `GET` | `/api/directory/people` | every account, `[{uid, name, mail}]`, by uid | anyone signed in |
+| `GET` | `/api/directory/people` | every account, `[{uid, name, mail}]`, by uid | the Secretary and an admin, BAT core, the roster |
+| `GET` | `/api/directory/search?q=` | the accounts whose uid or public name holds the term, case and accents aside: `[{uid, name}]`, at most 50, the uid itself first; none for fewer than two letters | anyone signed in |
 | `GET` | `/api/directory/people/<uid>` | one account; 404 where there is none | anyone signed in |
 | `GET` | `/api/directory/people/<uid>/groups` | the account's project groups and, of the service groups, only `cn=board` and `cn=pmc-chairs`: `{uid, projects: [{cn, owner}], services: [cn]}`, each in cn order; 404 where there is no account | anyone signed in |
-| `GET` | `/api/directory/accounts-created?since=&until=` | the accounts LDAP created in the period, both days included, either bound left out for none: `{days: {uid: day}, undated, as_of}`, or null where the directory cannot say; 400 for a period that is not one | anyone signed in, BAT core |
-| `GET` | `/api/directory/projects/<cn>/members` | the uids in a project group, `[uid]`; 404 where there is none, 503 without LDAP | anyone signed in, BAT core |
+| `GET` | `/api/directory/accounts-created?since=&until=` | the accounts LDAP created in the period, both days included, either bound left out for none: `{days: {uid: day}, undated, as_of}`, or null where the directory cannot say; 400 for a period that is not one | the Secretary and an admin, BAT core |
+| `GET` | `/api/directory/projects/<cn>/members` | the uids in a project group, `[uid]`; 404 where there is none, 503 without LDAP | the Secretary and an admin, BAT core |
 | `GET` | `/api/directory/groups/<cn>/members` | the uids in `cn=board`, `cn=infrastructure-root` or `cn=tooling`, `[uid]`; 400 for any other group, 503 without LDAP or the group | BAT core alone |
 | `POST` | `/api/directory/refresh` | reads every account and group again now, and answers `null` once the reading is over; a reading that fails is logged and leaves the last | BAT core alone |
 
-The three routes of `/api/directory/people` answer 503 until the directory has read LDAP. Without LDAP configured - tests, an instance in
+The three routes of `/api/directory/people`, and the search, answer 503 until the directory has read LDAP. Without LDAP configured - tests, an instance in
 development - the directory knows nobody, and says so with an empty answer, and a 404 for one account.
 The groups are not kept in memory as the accounts are: each request searches `ou=project` for the
 groups with the account as `member` or `owner`, and `ou=groups,ou=services` for `cn=board` and
@@ -110,6 +111,15 @@ service groups the directory squares with the roster: the others - `cn=infrastru
 `cn=tooling` to BAT core alone, by the JWT it signs, which seats its directors and admins from them; a session
 is refused (`callable_only_by`), and any other group is 400 (`people.ASKED_SERVICES`).
 The roster's page of a person (`/roster/people/<uid>`) reads the name and the groups from here.
+
+The directory's own pages of people are open to anyone signed in, as Whimsy's committer search and person page
+are to any committer (`app/client/people.py`). `/people` searches by uid or public name, through
+`/api/directory/search`, which answers no address. `/people/<uid>` shows the account as the directory reads it - the
+name, the apache.org address every account has and any other LDAP holds, the project groups and the two service
+groups - and the person's standing, which BAT core reads
+from members.txt and answers the directory alone (`GET /api/people/<uid>/standing`, `app.agenda.client`) until
+Secretary records answers it. The person's legal name and members.txt's addresses are not on it: for the person and
+the Secretaries, it links to their BAT profile, at `agenda.public_url`.
 
 The same reading of every account asks for `createTimestamp`, the day LDAP created it, which a server
 answers only to a search that names it. The day is kept beside the accounts, not in what the routes above

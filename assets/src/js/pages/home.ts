@@ -24,7 +24,6 @@ const audit = document.getElementById('directory-audit');
 const consistency = document.getElementById('directory-consistency');
 if (audit !== null && consistency !== null) {
   const names = audit.dataset.names === 'yes' ? everyName() : noNames;
-  const profiles = audit.dataset.profiles || undefined;
-  mount(DirectoryAudit, { target: audit, props: { names, profiles } });
-  mount(DirectoryConsistency, { target: consistency, props: { names, profiles } });
+  mount(DirectoryAudit, { target: audit, props: { names } });
+  mount(DirectoryConsistency, { target: consistency, props: { names } });
 }

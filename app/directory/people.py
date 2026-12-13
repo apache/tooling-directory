@@ -30,6 +30,7 @@ from __future__ import annotations
 import dataclasses
 import datetime
 import logging
+import unicodedata
 from typing import TYPE_CHECKING, Final
 
 import bonsai
@@ -120,6 +121,64 @@ async def read() -> Mapping[str, Person]:
 
 def find(uid: str) -> Person | None:
     return known().get(uid)
+
+
+SEARCHED_AT_ONCE: Final[int] = 50
+"""The most accounts one search answers: a reader narrows a search that finds more."""
+
+
+def _folded(text: str) -> str:
+    """`text` as a search compares it: without case, and without the marks on its letters, so that `zoe`
+    finds `Zoë` and `angstrom` finds `Ångström`."""
+    return "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c)).casefold()
+
+
+@dataclasses.dataclass
+class _Folded:
+    of: Mapping[str, Person] | None = None
+    """The accounts `rows` was folded from: the cache is replaced, never changed in place, so another mapping is
+    another reading."""
+    rows: list[tuple[str, str, Person]] = dataclasses.field(default_factory=list)
+    """Each account's uid and name, folded (`_folded`), beside it."""
+
+
+_FOLDED: Final = _Folded()
+
+
+def _folded_accounts() -> list[tuple[str, str, Person]]:
+    """Every account, folded once per reading rather than once per search: folding twelve thousand names takes
+    longer than a search may hold the event loop."""
+    every = known()
+    if _FOLDED.of is not every:
+        _FOLDED.rows = [(_folded(person.uid), _folded(person.name or ""), person) for person in every.values()]
+        _FOLDED.of = every
+    return _FOLDED.rows
+
+
+def search(term: str) -> list[Person]:
+    """The accounts whose uid or public name holds `term`, folded (`_folded`), at most `SEARCHED_AT_ONCE`: uids that
+    start with it first - the account the term is the uid of among them, and first in uid order - then names with a
+    word that does, then the rest, each in uid order. None for a term of fewer than two letters, which would find
+    nearly everybody. Raises `NotReadError` as `known` does."""
+    wanted = _folded(term.strip())
+    if len(wanted) < 2:
+        return []
+
+    def rank(uid: str, name: str) -> int | None:
+        if uid.startswith(wanted):
+            return 0
+        if any(word.startswith(wanted) for word in name.split()):
+            return 1
+        if wanted in uid or wanted in name:
+            return 2
+        return None
+
+    ranked = sorted(
+        (found, person.uid, person)
+        for uid, name, person in _folded_accounts()
+        if (found := rank(uid, name)) is not None
+    )
+    return [person for _, _, person in ranked[:SEARCHED_AT_ONCE]]
 
 
 NOT_WHEN_MADE: Final = datetime.date(2009, 5, 19)
