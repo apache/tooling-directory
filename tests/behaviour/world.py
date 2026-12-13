@@ -24,9 +24,9 @@ pinned is in `normalise.py`, each with the reason.
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import datetime
-import importlib
 import os
 import pathlib
 import sys
@@ -95,19 +95,73 @@ class Clients:
     """What each reader was when signed in: the session's flags, and the roles the test login granted it."""
 
 
-def hold_the_directory_s_roles(monkeypatch: Any) -> None:
-    """Each reader's roles where the app reads them from LDAP and the roster (`app.directory.roles`), which the
-    record serves neither of: the Secretary's and the admin's, as the test login grants them. An app without that
-    module gives the roles by its configuration and the test login alone, and holds nothing here."""
-    try:
-        # by name, so that the type checker asks nothing of a module the app may not have
-        roles: Any = importlib.import_module("app.directory.roles")
-    except ModuleNotFoundError:
-        return
-    held = {
-        role: frozenset(reader.uid for reader in READERS if role in reader.roles) for role in ("secretary", "admin")
-    }
-    monkeypatch.setattr(roles, "_READ", roles._Read(admins=held["admin"], secretaries=held["secretary"]))
+ACCOUNTS: dict[str, dict[str, list[str]]] = {
+    "dan": {"cn": ["Dan Reader"], "mail": ["dan@apache.org"], "createTimestamp": ["20240115093000Z"]},
+    "ada": {"cn": ["Ada Secretary"], "mail": ["ada@apache.org", "ada@example.net"]},
+    "eve": {"cn": ["Eve Admin"], "createTimestamp": ["20250301120000Z"]},
+    "rootonly": {"cn": ["Root Only"]},
+    "bea": {"cn": ["Bea Chair"], "mail": ["bea@apache.org"], "createTimestamp": ["20090519000000Z"]},
+}
+"""Who LDAP holds: the readers with an account, and Arbustum's chair. A name and an address beside the one at
+apache.org, or none; made a year before `NOW`, a month before it, on the day LDAP gives accounts it did not make
+then, or with no date."""
+
+GROUPS: dict[tuple[str, str], tuple[list[str], list[str]]] = {
+    ("services", "tooling"): (["eve"], []),
+    ("services", "infrastructure-root"): (["rootonly"], []),
+    ("services", "board"): (["bea", "dan"], []),
+    ("services", "pmc-chairs"): (["bea"], []),
+    ("project", "arbustum"): (["bea", "dan"], ["bea"]),
+}
+"""The groups LDAP holds, by where and name, each as its members and owners: eve is an admin by `cn=tooling`
+(`app.directory.roles`), and Arbustum's group holds what the roster says of it."""
+
+ARBUSTUM: dict[str, Any] = {
+    "id": "arbustum",
+    "kind": "pmc",
+    "name": "Arbustum",
+    "chair": "bea",
+    "pmc": [{"uid": "bea"}],
+    "committers": [{"uid": "dan"}],
+}
+"""The one PMC of the record."""
+
+
+def put_the_world_in_ldap(monkeypatch: Any) -> None:
+    """LDAP, in memory, holding `ACCOUNTS` and `GROUPS` (`tests.fakes.ldap`)."""
+    from tests.fakes.cases import ldap_at
+    from tests.fakes.ldap import PROJECTS, SERVICES, person_dn
+
+    server = ldap_at(monkeypatch, ACCOUNTS)
+    for (where, cn), (members, owners) in GROUPS.items():
+        owned = {"owner": [person_dn(uid) for uid in owners]} if owners else {}
+        server.put(
+            f"cn={cn},{SERVICES if where == 'services' else PROJECTS}",
+            objectClass=["groupOfNames"],
+            cn=[cn],
+            member=[person_dn(uid) for uid in members],
+            **owned,
+        )
+
+
+def serve_the_roster(roster: Any) -> None:
+    """The roster, as the directory asks it over HTTP (`tests.fakes.roster`): Arbustum and the board in the record, ada
+    in the Secretary's office, and one change in its log. ada is the Secretary by the office
+    (`app.directory.roles`)."""
+    roster.body(ARBUSTUM)
+    roster.body({"id": "board", "kind": "board", "name": "Board of Directors", "pmc": [{"uid": "bea"}, {"uid": "dan"}]})
+    roster.lists(ARBUSTUM, {"id": "secretary", "kind": "executive-office", "name": "Secretary", "holder": "ada"})
+    roster.change(
+        body_id="arbustum", body_kind="pmc", body_name="Arbustum", change="committer-joined", uid="dan", source="api"
+    )
+
+
+async def the_first_reading(app: Any) -> None:
+    """The directory's first reading of LDAP and of the roles, which the app starts once it serves (`app.tasks`),
+    finished before anything is recorded: run beside the requests, it would answer some of them and not others."""
+    for task in asyncio.all_tasks():
+        if task.get_name() == f"READ:{app.app_id}":
+            await task
 
 
 async def _session(app: Any, client: Any) -> Any:

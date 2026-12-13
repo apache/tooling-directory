@@ -23,6 +23,9 @@ connection off the machine - an SMTP relay, an LDAP server, a mail store - is re
 noted and fails the test that made it (`conftest.py`), since the app may well swallow the error it
 raises.
 
+The run's own fakes on loopback - the roster, BAT core's keys (`tests.fakes`) - are not off the machine: the app
+asks them by their urls (`ours`), as it asks the services they stand in for, and nothing else.
+
 The app sends no mail and writes to no repository yet. The feature that first does adds a catch here
 that records what it would send or commit, as part of the record, rather than letting the guard refuse it.
 """
@@ -55,14 +58,40 @@ REFUSED = Refused()
 OUTSIDE: list[str] = []
 """Every request the app made of a service off the machine, by method and url, in order."""
 
+_OURS: set[str] = set()
+"""The origins of the run's own fakes, which the app may reach."""
+
+
+def ours(*urls: str) -> None:
+    """Let the app reach `urls`, the origins of the run's own fakes on loopback, by HTTP and by connection."""
+    _OURS.update(url.rstrip("/") for url in urls)
+
+
+def _is_ours(url: str) -> bool:
+    return any(url == origin or url.startswith(origin + "/") for origin in _OURS)
+
+
+def _address_is_ours(address: Any) -> bool:
+    import urllib.parse
+
+    if not (isinstance(address, tuple) and len(address) >= 2):
+        return False
+    host, port = address[0], address[1]
+    return any((parsed.hostname, parsed.port) == (host, port) for parsed in map(urllib.parse.urlsplit, _OURS))
+
 
 def _no_outside_services(monkeypatch: Any) -> None:
     """Every HTTP request the app makes answered as a service that cannot be reached: what it would get
-    from one that is down, the same on every run. Caught on `aiohttp.ClientSession` itself, so however a
-    module came by its session; anything that went round it reaches `connect`, and the guard."""
+    from one that is down, the same on every run - but one of the run's own fakes (`ours`). Caught on
+    `aiohttp.ClientSession` itself, so however a module came by its session; anything that went round it reaches
+    `connect`, and the guard."""
     import aiohttp
 
+    request = aiohttp.ClientSession._request
+
     async def unreachable(session: Any, method: str, url: Any, *args: Any, **kwargs: Any) -> Any:
+        if _is_ours(str(url)):
+            return await request(session, method, url, *args, **kwargs)
         OUTSIDE.append(f"{method} {url}")
         raise aiohttp.ClientConnectionError(f"the behaviour record has no {url}")
 
@@ -70,11 +99,13 @@ def _no_outside_services(monkeypatch: Any) -> None:
 
 
 def guard(monkeypatch: Any) -> None:
-    """Refuse every connection off the machine."""
+    """Refuse every connection off the machine, and every one but to the run's own fakes (`ours`, which this
+    forgets)."""
+    _OURS.clear()
     connect, connect_ex = socket.socket.connect, socket.socket.connect_ex
 
     def refuse(sock: socket.socket, address: Any) -> None:
-        if sock.family in (socket.AF_INET, socket.AF_INET6):
+        if sock.family in (socket.AF_INET, socket.AF_INET6) and not _address_is_ours(address):
             REFUSED.attempts.append(f"a connection to {address}{_from_app()}")
             raise ConnectionRefusedError("the behaviour record connects to nothing")
 

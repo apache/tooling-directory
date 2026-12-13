@@ -47,7 +47,8 @@ class Rule:
 
 @dataclasses.dataclass(frozen=True)
 class DirectoryRule:
-    """A directory the run made, named by the path itself rather than a pattern for paths like it."""
+    """A value the run made - a directory, a fake's url - named by the value itself rather than a pattern for values
+    like it."""
 
     name: str
     token: str
@@ -60,6 +61,18 @@ DIRECTORY_RULES: tuple[DirectoryRule, ...] = (
         "[state]",
         "The state directory the suite's `app` fixture makes for each test with `tempfile.TemporaryDirectory`"
         " (tests/conftest.py), which holds the database the server status page names.",
+    ),
+    DirectoryRule(
+        "roster-url",
+        "[roster]",
+        "Where the roster's fake answers (`tests/fakes/roster.py`): a port on loopback the system picks for each test,"
+        " which the server status page names as the roster's url.",
+    ),
+    DirectoryRule(
+        "agenda-url",
+        "[agenda]",
+        "Where BAT core's fake publishes its keys (`tests/fakes/serving.py`): a port on loopback the system picks for each"
+        " test, which the server status page names as BAT core's url.",
     ),
 )
 
@@ -128,14 +141,16 @@ _directories: dict[str, str] = {}
 _counts: collections.Counter[str] = collections.Counter()
 
 
-def name_the_directories(*, state_dir: str) -> None:
-    """The run's own directories, for the rules that rewrite them where they appear."""
+def name_the_run_s_own(*, state_dir: str, roster: str | None = None, agenda: str | None = None) -> None:
+    """The run's own directory and its fakes' urls, for the rules that rewrite them where they appear."""
     _directories.clear()
-    _directories.update({"state-dir": state_dir})
+    named = {"state-dir": state_dir, "roster-url": roster, "agenda-url": agenda}
+    _directories.update({name: value for name, value in named.items() if value})
 
 
 def normalised(text: str) -> str:
-    for rule in DIRECTORY_RULES:
+    # the longest first: a url at port 4021 would otherwise rewrite the start of one at port 40211
+    for rule in sorted(DIRECTORY_RULES, key=lambda rule: -len(_directories.get(rule.name, ""))):
         path = _directories.get(rule.name)
         if path:
             _counts[rule.name] += text.count(path)

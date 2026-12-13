@@ -87,3 +87,50 @@ class TestOutside:
             asyncio.run(fetch("https://issues.example.org/search"))
         assert leaving.OUTSIDE == ["GET https://issues.example.org/search"]
         assert leaving.REFUSED.attempts == []
+
+
+class TestOurs:
+    """The run's own fakes on loopback (`leaving.ours`): reached, and nothing beside them."""
+
+    def test_a_request_of_the_run_s_own_fake_reaches_it(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import aiohttp
+        from aiohttp import web
+        from aiohttp.test_utils import TestServer
+
+        async def fetch() -> int:
+            app = web.Application()
+            app.router.add_get("/api/roster/bodies", lambda _request: web.json_response({"bodies": []}))
+            async with TestServer(app, host="127.0.0.1") as server:
+                leaving.ours(str(server.make_url("")))
+                async with (
+                    aiohttp.ClientSession() as session,
+                    session.get(server.make_url("/api/roster/bodies")) as got,
+                ):
+                    return got.status
+
+        leaving.REFUSED.attempts.clear()
+        leaving.OUTSIDE.clear()
+        leaving.guard(monkeypatch)
+
+        assert asyncio.run(fetch()) == 200
+        assert (leaving.OUTSIDE, leaving.REFUSED.attempts) == ([], [])
+
+    def test_beside_the_run_s_own_fake_everything_is_still_refused(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """The same host on another port is no fake of the run's: by HTTP it is unreachable, by connection refused."""
+        import aiohttp
+
+        async def fetch(url: str) -> None:
+            async with aiohttp.ClientSession() as session, session.get(url):
+                pass
+
+        leaving.REFUSED.attempts.clear()
+        leaving.OUTSIDE.clear()
+        leaving.guard(monkeypatch)
+        leaving.ours("http://127.0.0.1:4021")
+
+        with pytest.raises(aiohttp.ClientConnectionError):
+            asyncio.run(fetch("http://127.0.0.1:40211/api/roster/bodies"))
+        with socket.socket() as sock, pytest.raises(ConnectionRefusedError):
+            sock.connect(("127.0.0.1", 40211))
+        assert leaving.OUTSIDE == ["GET http://127.0.0.1:40211/api/roster/bodies"]
+        assert leaving.REFUSED.attempts == ["a connection to ('127.0.0.1', 40211)"]
