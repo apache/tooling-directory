@@ -33,7 +33,8 @@ AT = datetime.datetime(2025, 4, 1, 3, 45, tzinfo=datetime.UTC)
 
 
 async def _page(authenticated_client) -> str:
-    admin = await authenticated_client("zed", "admin")
+    # a uid no fixture names: the frame shows the reader's own uid, and the page is checked for the others'
+    admin = await authenticated_client("ops-admin", "admin")
     answer = await admin.get("/admin/server-status")
     assert answer.status_code == 200
     # the page as a reader reads it: one space wherever the template breaks a line
