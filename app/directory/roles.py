@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import datetime
 import logging
 from typing import Any, Final
 
@@ -53,6 +54,9 @@ SECRETARY_OFFICES: Final[frozenset[str]] = frozenset({"Secretary", "Assistant Se
 class _Read:
     admins: frozenset[str] = frozenset()
     secretaries: frozenset[str] = frozenset()
+    admins_at: datetime.datetime | None = None
+    """When the admins were last read, or None where they have not been: none read is not none held."""
+    secretaries_at: datetime.datetime | None = None
 
 
 _READ: Final = _Read()
@@ -81,7 +85,7 @@ async def refresh_admins() -> None:
         members: set[str] = set()
         for group in people.ADMIN_GROUPS:
             members.update(await people.group_members(group))
-        _READ.admins = frozenset(members)
+        _READ.admins, _READ.admins_at = frozenset(members), datetime.datetime.now(datetime.UTC)
     except UnavailableError as error:
         _LOGGER.warning("directory: the admins were not read again: %s", error)
 
@@ -90,6 +94,7 @@ async def refresh_secretaries() -> None:
     """The Secretaries read from the roster again: after a change of the roster, which may be a new Secretary."""
     try:
         _READ.secretaries = secretaries_in(await roster_client.current_bodies())
+        _READ.secretaries_at = datetime.datetime.now(datetime.UTC)
     except UnavailableError as error:
         _LOGGER.warning("directory: the Secretaries were not read again: %s", error)
     except RefusedError as error:
@@ -97,16 +102,15 @@ async def refresh_secretaries() -> None:
         _LOGGER.error("directory: the roster refused to say who the Secretaries are: %s", error)
 
 
-def admins_read() -> int:
-    """How many hold the admin's role, as `refresh` read them last: for the server status page, which names
-    nobody."""
-    return len(_READ.admins)
+def admins_read() -> tuple[int, datetime.datetime] | None:
+    """How many hold the admin's role, and when `refresh` read them; None before it has. For the server status
+    page, which names nobody."""
+    return None if _READ.admins_at is None else (len(_READ.admins), _READ.admins_at)
 
 
-def secretaries_read() -> int:
-    """How many hold the Secretary's role, as `refresh` read them last: for the server status page, which names
-    nobody."""
-    return len(_READ.secretaries)
+def secretaries_read() -> tuple[int, datetime.datetime] | None:
+    """How many hold the Secretary's role, and when `refresh` read them; None before it has."""
+    return None if _READ.secretaries_at is None else (len(_READ.secretaries), _READ.secretaries_at)
 
 
 class DirectorySource:

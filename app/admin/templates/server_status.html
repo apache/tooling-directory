@@ -37,13 +37,26 @@
 
   <h2 class="h5 mt-4">LDAP and the roles</h2>
   <p data-testid="ldap-reading">
-    {% if reading %}
-      Read {{ reading[1] }} {{ "account" if reading[1] == 1 else "accounts" }} at {{ reading[0].strftime("%Y-%m-%d %H:%M:%S %Z") }}.
+    {% if not ldap_configured %}
+      No LDAP configured: no account is known, and nobody holds the admin's role.
+    {% elif reading %}
+      {{ reading[1] }} {{ "account" if reading[1] == 1 else "accounts" }} known; LDAP last read in full at
+      {{ reading[0].strftime("%Y-%m-%d %H:%M:%S %Z") }}.
     {% else %}
-      Not read since the server started.
+      LDAP not read since the server started.
     {% endif %}
-    {{ admins }} {{ "admin" if admins == 1 else "admins" }}, from <code>cn=infrastructure-root</code> and
-    <code>cn=tooling</code>; {{ secretaries }} {{ "Secretary" if secretaries == 1 else "Secretaries" }}, from the roster.
+    {% if admins %}
+      {{ admins[0] }} {{ "admin" if admins[0] == 1 else "admins" }}, from <code>cn=infrastructure-root</code> and
+      <code>cn=tooling</code>, read at {{ admins[1].strftime("%Y-%m-%d %H:%M:%S %Z") }}.
+    {% elif ldap_configured %}
+      The admins not read yet.
+    {% endif %}
+    {% if secretaries %}
+      {{ secretaries[0] }} {{ "Secretary" if secretaries[0] == 1 else "Secretaries" }}, from the roster, read at
+      {{ secretaries[1].strftime("%Y-%m-%d %H:%M:%S %Z") }}.
+    {% else %}
+      The Secretaries not read from the roster yet.
+    {% endif %}
   </p>
 
   <h2 class="h5 mt-4">Pubsub</h2>
@@ -53,7 +66,7 @@
         <thead>
           <tr>
             <th scope="col">Listener</th>
-            {% for field in (listeners.values() | first) %}<th scope="col">{{ field | replace("_", " ") }}</th>{% endfor %}
+            {% for label in (listeners.values() | first) %}<th scope="col">{{ label }}</th>{% endfor %}
           </tr>
         </thead>
         <tbody>
