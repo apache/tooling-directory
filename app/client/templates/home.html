@@ -28,7 +28,7 @@
   {% else %}
     <p>
       This tool will keep the directory: the ASF's LDAP groups, names and member status, the LDAP audit log and the people API.
-      <a href="{{ url_for("oauth_endpoint") }}?login={{ request.path }}">Sign in</a> with your Apache account to continue.
+      <a href="{{ url_for("oauth_endpoint") }}?login={{ request.full_path.rstrip("?") | urlencode }}">Sign in</a> with your Apache account to continue.
     </p>
   {% endif %}
 {% endblock content %}
