@@ -25,11 +25,13 @@ from __future__ import annotations
 
 import asyncio
 import datetime
+import logging
 from typing import TYPE_CHECKING, Any
 
+import bonsai
 import pytest
 
-from app import config
+from app import config, directory
 from app.directory import audit, dns, drift, people, settle
 from app.directory import service as directory_service
 from app.directory.people import Person
@@ -288,6 +290,33 @@ async def test_a_read_again_logs_what_changed_while_nobody_announced_it(fake, re
         ("member", "removed", "bt", "someone", True),
         ("name", "changed", "Rae Westwood", None, False),
     ]
+
+
+async def test_a_read_again_logs_an_account_added_and_one_gone(fake, record) -> None:
+    await audit.reread()
+    fake.person("new", "New Person")
+    fake.gone("rwest")
+
+    assert await audit.reread() == 2
+
+    assert sorted(logged(fake)) == [
+        ("account", "added", "new", None, False),
+        ("account", "removed", "rwest", None, False),
+    ]
+
+
+async def test_a_read_again_that_fails_is_logged_and_the_directory_goes_on(fake, monkeypatch, caplog) -> None:
+    """The audit is a record of LDAP, not a condition of serving."""
+
+    async def refuse() -> int:
+        raise bonsai.ConnectionError("LDAP is down")
+
+    monkeypatch.setattr(audit, "reread", refuse)
+
+    with caplog.at_level(logging.ERROR):
+        await directory.reread()
+
+    assert "directory: could not read LDAP again" in caplog.text
 
 
 async def test_the_directorys_own_write_is_logged_with_the_roster_change(fake, record) -> None:
