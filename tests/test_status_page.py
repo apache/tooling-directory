@@ -21,15 +21,13 @@ and of the roles, its pubsub listeners and the daily check - and nobody's name, 
 from __future__ import annotations
 
 import datetime
-from typing import TYPE_CHECKING
+
+import pytest
 
 from app import directory, pubsub
 from app.directory import consistency, drift, people, roles
 from app.directory import service as directory_service
 from tests.fakes.cases import ACCOUNTS, NOW, holding, ldap_at
-
-if TYPE_CHECKING:
-    import pytest
 
 AT = datetime.datetime(2025, 4, 1, 3, 45, tzinfo=datetime.UTC)
 
@@ -42,14 +40,17 @@ async def _page(authenticated_client) -> str:
     return " ".join((await answer.get_data(as_text=True)).split())
 
 
-async def test_a_new_directory_says_it_has_read_and_compared_nothing_yet(
-    authenticated_client, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # what a server that has read nothing holds, whatever a test before this one read on this worker
+@pytest.fixture(autouse=True)
+def _nothing_read_yet(monkeypatch: pytest.MonkeyPatch) -> None:
+    """What a server that has read nothing holds, whatever a test before this one read on this worker: each
+    of these is module state that the directory's own tests fill and leave filled."""
     monkeypatch.setattr(roles, "_READ", roles._Read())
     monkeypatch.setattr(drift, "_STATUS", drift._Status())
     monkeypatch.setattr(people, "_CACHE", people._Cache())
+    monkeypatch.setattr(pubsub, "_HEALTH", {})
 
+
+async def test_a_new_directory_says_it_has_read_and_compared_nothing_yet(authenticated_client) -> None:
     page = await _page(authenticated_client)
 
     assert "None carried out yet." in page
