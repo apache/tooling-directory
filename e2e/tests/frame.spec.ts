@@ -112,3 +112,39 @@ test('the frame takes the dark palette the machine asks for', async ({ page }) =
   await expect(page.locator('.main-container')).toHaveCSS('background-color', 'rgb(20, 18, 25)');
   await page.screenshot({ path: 'screenshots/frame-dark.png', fullPage: true });
 });
+
+test('Escape in a dialog closes the dialog, and leaves a drawer that was opened under it', async ({ page }) => {
+  // a change to settle, so the page has a dialog to open: the harness has no LDAP to have one
+  const row = {
+    id: 7,
+    at: '2025-03-20T03:00:00+00:00',
+    entry: 'cn=pmc-chairs,ou=groups,ou=services,dc=apache,dc=org',
+    attribute: 'member',
+    change: 'added',
+    value: 'sneaky',
+    before: null,
+    by: 'jorn',
+    rosterChange: null,
+    unexpected: true,
+    settledHow: null,
+    settledBy: null
+  };
+  await page.route('**/api/directory/audit**', (route) => route.fulfill({ json: [row] }));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/e2e/login/frame-dialog?roles=secretary');
+
+  await page.getByRole('button', { name: /^Undo in LDAP/ }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  // the dialog keeps no focus inside it, so the keyboard can reach the menu button behind it and open the drawer
+  await page.locator('.bat-menu-btn').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('body')).toHaveClass(/\bbat-drawer-open\b/);
+
+  // the dialog hears Escape once it has finished opening; until then a press must close nothing
+  await expect(async () => {
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden({ timeout: 300 });
+  }).toPass({ timeout: 5_000 });
+  await expect(page.locator('body')).toHaveClass(/\bbat-drawer-open\b/);
+});
