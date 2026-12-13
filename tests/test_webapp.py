@@ -136,10 +136,12 @@ async def test_the_documentation_is_refused_to_somebody_without_a_role(running_a
 
 async def test_a_uid_the_directory_does_not_know_is_refused_without_a_role_named(authenticated_client):
     """As every `require_role` of asfauthz refuses it: no account here, so nothing to tell it."""
-    response = await (await authenticated_client("nobody-here")).get("/documentation")
+    client = await authenticated_client("nobody-here")
 
-    assert response.status_code == 403
-    assert "can read the documentation" not in await response.get_data(as_text=True)
+    for path, refusal in (("/documentation", "can read the documentation"), ("/admin/data", "can see the admin pages")):
+        response = await client.get(path)
+        assert response.status_code == 403
+        assert refusal not in await response.get_data(as_text=True)
 
 
 async def test_an_admin_can_read_the_documentation_and_holds_only_the_admin_section(authenticated_client):

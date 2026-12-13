@@ -86,3 +86,13 @@ async def test_outside_a_request_the_test_login_grants_nothing(app, read, monkey
     monkeypatch.setenv("DIRECTORY_E2E", "1")
     held = access.roles()
     assert held.holds("ada", Role.SECRETARY) and not held.knows("zed")
+
+
+async def test_the_pages_view_of_a_reader_drops_what_the_session_dropped(authenticated_client, read, monkeypatch):
+    """`current_user` asks what `require_role` asks: the roles less those the session dropped (asfauthz keeps them in
+    the session's metadata; nothing here drops one yet)."""
+    secretary = await authenticated_client("ada")
+    assert (await (await secretary.get("/api/me")).get_json())["roles"] == ["secretary"]
+
+    monkeypatch.setattr(access, "get_dropped_roles", lambda: {Role.SECRETARY})
+    assert (await (await secretary.get("/api/me")).get_json())["roles"] == []
