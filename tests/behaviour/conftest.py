@@ -33,8 +33,13 @@ import pytest
 from tests import conftest
 from tests.behaviour import executed, leaving, normalise, store, world
 
+# the roster and BAT core on loopback, as every test of the directory has them (`tests.fakes.fixtures`)
+from tests.fakes.fixtures import bat, roster_fake, services
+
 if TYPE_CHECKING:
     import pathlib
+
+__all__ = ["bat", "roster_fake", "services"]
 
 collect_ignore_glob = [] if os.environ.get(store.OUT_ENV) else ["test_*.py"]
 
@@ -68,11 +73,15 @@ def pinned(monkeypatch: pytest.MonkeyPatch) -> Any:
 
 
 @pytest.fixture
-def app(pinned: None, app: Any) -> Any:
+def app(pinned: None, app: Any, roster_fake: Any, bat: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
     """The suite's app, built after the pins rather than before them, and so after startup began to be
     noted (`pinned`): building it, the migration check and the readers signing in are all `startup`. Its
-    signing key is put in place before it starts, so that nothing has made one of its own yet."""
+    signing key, its LDAP and its roster are put in place before it starts, so that nothing has made a key of
+    its own yet, and its first reading finds the world it is recorded in."""
     world.pin_the_service_key()
+    world.put_the_world_in_ldap(monkeypatch)
+    world.serve_the_roster(roster_fake)
+    leaving.ours(roster_fake.url, bat.url)
     return app
 
 
@@ -84,12 +93,14 @@ def _migrated_db_template(pinned: None, tmp_path: pathlib.Path) -> pathlib.Path:
 
 
 @pytest.fixture
-async def clients(running_app: Any, monkeypatch: pytest.MonkeyPatch) -> world.Clients:
+async def clients(running_app: Any, roster_fake: Any, bat: Any, monkeypatch: pytest.MonkeyPatch) -> world.Clients:
     from app import config
 
     world.pin_the_server_status(monkeypatch)
-    world.hold_the_directory_s_roles(monkeypatch)
-    normalise.name_the_directories(state_dir=str(config.get().base.state_dir_path))
+    await world.the_first_reading(running_app)
+    normalise.name_the_run_s_own(
+        state_dir=str(config.get().base.state_dir_path), roster=roster_fake.url, agenda=bat.url
+    )
     normalise.take_counts()
     clients = await world.log_in_everyone(running_app)
     # The test login is the only thing that needs the end-to-end switch. Off again before anybody reads

@@ -37,12 +37,6 @@ if TYPE_CHECKING:
 
 APP_DIR = pathlib.Path(__file__).parent.parent.absolute()
 
-# Who holds which role in the suite's configuration, so a test can sign in as one of them
-# without the e2e grant. `ada` is the Secretary; anybody else holds nothing until a login grants it.
-TEST_ROLES = {
-    "secretary": ["ada"],
-}
-
 
 @pytest.fixture
 def services() -> dict[str, dict[str, str]]:
@@ -63,7 +57,6 @@ def app(services: dict[str, dict[str, str]]) -> Iterator[quart.Quart]:
                 "base": {"state_dir": state_dir},
                 "server": {"port": 3000},
                 "logging": {"file": None},
-                "roles": TEST_ROLES,
                 **services,
             },
             config_file,

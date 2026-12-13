@@ -28,11 +28,13 @@ import pytest
 from tests.behaviour import normalise
 
 STATE_DIR = "/tmp/tmpabcd1234"
+ROSTER = "http://127.0.0.1:4021"
+AGENDA = "http://127.0.0.1:40211"
 
 
 @pytest.fixture(autouse=True)
 def _directories():
-    normalise.name_the_directories(state_dir=STATE_DIR)
+    normalise.name_the_run_s_own(state_dir=STATE_DIR, roster=ROSTER, agenda=AGENDA)
     yield
     normalise.take_counts()
 
@@ -60,6 +62,13 @@ def test_the_state_directory_is_named() -> None:
     page = f"<td>{STATE_DIR}/directory.db</td>"
 
     assert normalise.normalised(page) == "<td>[state]/directory.db</td>"
+
+
+def test_the_fakes_urls_are_named_the_longest_first() -> None:
+    """The roster's url is the start of BAT core's here: rewritten first, it would leave `[roster]1`."""
+    page = f"<td>{ROSTER}</td><td>{AGENDA}</td><td>http://127.0.0.1:4022</td>"
+
+    assert normalise.normalised(page) == "<td>[roster]</td><td>[agenda]</td><td>http://127.0.0.1:4022</td>"
 
 
 def test_a_directory_like_the_run_s_own_is_left_alone() -> None:
