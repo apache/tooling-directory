@@ -188,6 +188,8 @@ async def test_an_admin_sees_the_server_status_and_the_data_browser(authenticate
     assert "1 Secretary, from the roster" in text
     assert "2 admins" in text
     assert re.search(r"\bada\b", text) is None
+    # the sidebar reaches the data browser, and the page carries no second link to it
+    assert text.count('href="/admin/data"') == 1
 
     browser = await client.get("/admin/data")
     assert browser.status_code == 200
