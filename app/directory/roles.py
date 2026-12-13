@@ -97,6 +97,12 @@ async def refresh_secretaries() -> None:
         _LOGGER.error("directory: the roster refused to say who the Secretaries are: %s", error)
 
 
+def admins_read() -> int:
+    """How many hold the admin's role, as `refresh` read them last: for the server status page, which names
+    nobody."""
+    return len(_READ.admins)
+
+
 def secretaries_read() -> int:
     """How many hold the Secretary's role, as `refresh` read them last: for the server status page, which names
     nobody."""

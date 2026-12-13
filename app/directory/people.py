@@ -94,6 +94,14 @@ def _configured() -> bool:
     return config.get().is_ldap_configured()
 
 
+def last_reading() -> tuple[datetime.datetime, int] | None:
+    """When the directory last read every account in LDAP, and how many it read; None before the first reading.
+    For the server status page, which names nobody."""
+    if _CACHE.people is None or _CACHE.read_at is None:
+        return None
+    return _CACHE.read_at, len(_CACHE.people)
+
+
 def known() -> Mapping[str, Person]:
     """Every account by uid. Raises `NotReadError` while LDAP is configured and not read yet."""
     if not _configured():

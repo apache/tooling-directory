@@ -9,6 +9,11 @@ test('an admin reaches the server status from the header and browses the databas
   await page.getByRole('link', { name: 'Server status' }).click();
   await expect(page).toHaveURL(/\/admin\/server-status$/);
   await expect(page.getByTestId('server-status')).toBeVisible();
+  // the directory's own health: how far it has got in the roster's changes, what it read, and the daily check
+  for (const part of ['roster-changes', 'ldap-reading', 'listeners', 'daily-check']) {
+    await expect(page.getByTestId(part)).toBeVisible();
+  }
+  await page.screenshot({ path: 'screenshots/server-status.png', fullPage: true });
 
   await page.getByRole('link', { name: 'Browse the database' }).click();
   await expect(page).toHaveURL(/\/admin\/data$/);

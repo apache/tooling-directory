@@ -21,6 +21,81 @@
       </tbody>
     </table>
   </div>
+
+  <h2 class="h5 mt-4">The roster's changes</h2>
+  <p data-testid="roster-changes">
+    {% if cursor.applied_through %}
+      Carried out through change #{{ cursor.applied_through }}.
+    {% else %}
+      None carried out yet.
+    {% endif %}
+    {% if cursor.stopped_at is not none %}
+      It stopped at #{{ cursor.stopped_at }}, which every later change waits behind; the log says why.
+    {% endif %}
+    {% if idle %}It applies none of them: {{ idle }}.{% endif %}
+  </p>
+
+  <h2 class="h5 mt-4">LDAP and the roles</h2>
+  <p data-testid="ldap-reading">
+    {% if reading %}
+      Read {{ reading[1] }} {{ "account" if reading[1] == 1 else "accounts" }} at {{ reading[0].strftime("%Y-%m-%d %H:%M:%S %Z") }}.
+    {% else %}
+      Not read since the server started.
+    {% endif %}
+    {{ admins }} {{ "admin" if admins == 1 else "admins" }}, from <code>cn=infrastructure-root</code> and
+    <code>cn=tooling</code>; {{ secretaries }} {{ "Secretary" if secretaries == 1 else "Secretaries" }}, from the roster.
+  </p>
+
+  <h2 class="h5 mt-4">Pubsub</h2>
+  {% if listeners %}
+    <div class="table-responsive">
+      <table class="table table-sm" data-testid="listeners">
+        <thead>
+          <tr>
+            <th scope="col">Listener</th>
+            {% for field in (listeners.values() | first) %}<th scope="col">{{ field | replace("_", " ") }}</th>{% endfor %}
+          </tr>
+        </thead>
+        <tbody>
+          {% for name, health in listeners.items() %}
+            <tr>
+              <th scope="row">{{ name }}</th>
+              {% for value in health.values() %}<td>{{ value if value is not none else "" }}</td>{% endfor %}
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p data-testid="listeners">
+      {% if pubsub_configured %}
+        No listener has started yet.
+      {% else %}
+        No pubsub configured: the directory catches up on the roster's changes every hour, and hears nothing
+        of LDAP's.
+      {% endif %}
+    </p>
+  {% endif %}
+
+  <h2 class="h5 mt-4">The daily check</h2>
+  <p data-testid="daily-check">
+    {% if comparison %}
+      Compared with the roster at {{ comparison.checked_at.strftime("%Y-%m-%d %H:%M:%S %Z") }}:
+      {{ comparison.differences | length }} {{ "difference" if comparison.differences | length == 1 else "differences" }}.
+    {% else %}
+      Not compared with the roster since the server started; it runs at 03:45 UTC.
+    {% endif %}
+    {% if comparison_failed %}
+      The comparison at {{ comparison_failed.at.strftime("%Y-%m-%d %H:%M:%S %Z") }} failed; the log says why.
+    {% endif %}
+    {% if report %}
+      Checked within LDAP at {{ report.checked_at.strftime("%Y-%m-%d %H:%M:%S %Z") }}.
+    {% endif %}
+    {% if report_failed %}
+      The check within LDAP at {{ report_failed.at.strftime("%Y-%m-%d %H:%M:%S %Z") }} failed; the log says why.
+    {% endif %}
+  </p>
+
   <p>
     <a href="{{ url_for('client.admin.data') }}">Browse the database</a>
   </p>

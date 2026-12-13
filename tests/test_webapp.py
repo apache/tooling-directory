@@ -130,7 +130,8 @@ async def test_an_admin_sees_the_server_status_and_the_data_browser(authenticate
     text = await status.get_data(as_text=True)
     assert "0002" in text
     # Admin is told how many Secretaries there are, never who: the uid is the Secretary's own
-    assert "1 read from the roster" in text
+    assert "1 Secretary, from the roster" in text
+    assert "2 admins" in text
     assert re.search(r"\bada\b", text) is None
 
     browser = await client.get("/admin/data")

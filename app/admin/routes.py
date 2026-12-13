@@ -29,9 +29,10 @@ import quart
 import quart_schema
 import sqlalchemy
 
-from app import config, db
+from app import config, db, directory, pubsub
 from app.db.models import DBBase
-from app.directory import roles
+from app.directory import drift, people, roles
+from app.directory import service as directory_service
 
 from . import ADMIN
 
@@ -66,8 +67,18 @@ async def server_status() -> str:
             ("Outgoing mail", app_config.smtp.host if app_config.smtp is not None else "none - no smtp block"),
             ("LDAP", "configured" if app_config.is_ldap_configured() else "none - no ldap block"),
             ("Roster", app_config.roster.url),
-            ("Secretary", f"{roles.secretaries_read()} read from the roster"),
         ],
+        cursor=await directory_service.get_roster_cursor(directory.CONSUMER),
+        idle=directory.idle(),
+        reading=people.last_reading(),
+        admins=roles.admins_read(),
+        secretaries=roles.secretaries_read(),
+        pubsub_configured=app_config.is_pubsub_configured(),
+        listeners={name: health.model_dump() for name, health in pubsub.health().items()},
+        comparison=drift.last_drift(),
+        comparison_failed=drift.last_failure(),
+        report=drift.last_report(),
+        report_failed=drift.last_report_failure(),
     )
 
 
