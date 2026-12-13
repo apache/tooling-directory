@@ -54,3 +54,11 @@ def test_plain_http_is_refused_but_on_this_host(section: str) -> None:
     tests and development. Not `localhost`, a name the resolver looks up, which can reach DNS."""
     with pytest.raises(pydantic.ValidationError, match="plain http"):
         config.AppConfig.model_validate(_with(section, "http://localhost:8081"))
+
+
+def test_a_refused_url_is_not_repeated_in_the_error() -> None:
+    """The configuration's error goes to the service's log, run.sh's included, and a url may hold a password: pydantic
+    adds the value it refused to its error unless told not to."""
+    with pytest.raises(pydantic.ValidationError, match=r"agenda\.url") as refused:
+        config.AppConfig.model_validate(_with("agenda", "https://bat:hunter2@agenda.internal"))
+    assert "hunter2" not in str(refused.value)

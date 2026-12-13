@@ -28,8 +28,16 @@ import pytest
 CONFIG = pathlib.Path(__file__).resolve().parent.parent / "app" / "config.py"
 
 
-@pytest.mark.parametrize("flag", ["--bind", "--access-log", "--error-log", "--pid-file"])
-def test_run_sh_reads_the_configuration_with_the_file_run_as_a_script(tmp_path, flag) -> None:
+@pytest.mark.parametrize(
+    ("flag", "printed"),
+    [
+        ("--bind", "0.0.0.0:8080"),
+        ("--access-log", "-"),
+        ("--error-log", "-"),
+        ("--pid-file", "{state}/directory.pid"),
+    ],
+)
+def test_run_sh_reads_the_configuration_with_the_file_run_as_a_script(tmp_path, flag, printed) -> None:
     (tmp_path / "config.yaml").write_text(
         f"base:\n  state_dir: {tmp_path / 'state'}\n"
         "agenda:\n  url: https://agenda.example\nroster:\n  url: https://roster.example\n"
@@ -40,3 +48,4 @@ def test_run_sh_reads_the_configuration_with_the_file_run_as_a_script(tmp_path, 
     )
 
     assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == printed.format(state=tmp_path / "state")

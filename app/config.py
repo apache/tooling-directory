@@ -136,6 +136,9 @@ class RosterConfig(ServiceConfig):
 
 
 class AppConfig(pydantic.BaseModel):
+    # an error names the field and why, not the value: a url may hold a password, and the error reaches the log
+    model_config = pydantic.ConfigDict(hide_input_in_errors=True)
+
     base: BaseConfig = BaseConfig()
     db: DBConfig = DBConfig()
     server: ServerConfig = ServerConfig()
@@ -208,8 +211,9 @@ def load_app_config(cfg_path: pathlib.Path) -> AppConfig:
     return AppConfig.model_validate(yaml.safe_load(cfg_path.read_text()) or {})
 
 
-# `asfauthz.quart.service_settings` is imported inside each function, not at the top: the service's start script
-# runs this file as a script (`python3 app/config.py --bind`), which needs none of it.
+# `asfauthz.quart.service_settings` is imported inside each function that uses it, not at the top, in the style of
+# BAT's app/config.py. The service's start script runs this file as a script (`python3 app/config.py --bind`), which
+# reads it on every load: the urls it cannot leave out go through `ServiceConfig.url` (tests/test_config_script.py).
 def setup_app_config(quart_app: QuartApp, app_config: AppConfig) -> None:
     from asfauthz.quart import service_settings
 
