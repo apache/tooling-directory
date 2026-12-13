@@ -78,4 +78,8 @@ def holding(
     """The roles as the directory read them last (`app.directory.roles`): who is an admin, and who the Secretary."""
     from app.directory import roles
 
-    monkeypatch.setattr(roles, "_READ", roles._Read(admins=frozenset(admins), secretaries=frozenset(secretaries)))
+    monkeypatch.setattr(
+        roles,
+        "_READ",
+        roles._Read(admins=frozenset(admins), secretaries=frozenset(secretaries), admins_at=NOW, secretaries_at=NOW),
+    )

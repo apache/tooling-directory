@@ -29,9 +29,10 @@ import quart
 import quart_schema
 import sqlalchemy
 
-from app import config, db
+from app import config, db, directory, pubsub
 from app.db.models import DBBase
-from app.directory import roles
+from app.directory import drift, people, roles
+from app.directory import service as directory_service
 
 from . import ADMIN
 
@@ -66,9 +67,46 @@ async def server_status() -> str:
             ("Outgoing mail", app_config.smtp.host if app_config.smtp is not None else "none - no smtp block"),
             ("LDAP", "configured" if app_config.is_ldap_configured() else "none - no ldap block"),
             ("Roster", app_config.roster.url),
-            ("Secretary", f"{roles.secretaries_read()} read from the roster"),
         ],
+        cursor=await directory_service.get_roster_cursor(directory.CONSUMER),
+        idle=directory.idle(),
+        ldap_configured=app_config.is_ldap_configured(),
+        reading=people.last_reading(),
+        admins=roles.admins_read(),
+        secretaries=roles.secretaries_read(),
+        pubsub_configured=app_config.is_pubsub_configured(),
+        listeners={name: _listener(health) for name, health in pubsub.health().items()},
+        comparison=drift.last_drift(),
+        comparison_failed=drift.last_failure(),
+        report=drift.last_report(),
+        report_failed=drift.last_report_failure(),
     )
+
+
+_LISTENER_COLUMNS: Final[tuple[tuple[str, str], ...]] = (
+    ("state", "State"),
+    ("last_payload", "Last heard"),
+    ("reconnects_last_24h", "Reconnects in 24 h"),
+    ("last_reconnect", "Last reconnect"),
+    ("catch_ups_last_24h", "Catch-ups in 24 h"),
+)
+"""What the page shows of a listener's health, and the words it heads each with. Not its last errors, whose text
+is an exception's and can name a uid or an address: the page says there is one, and the log says what."""
+
+
+def _listener(health: pubsub.ListenerHealth) -> dict[str, object]:
+    dumped = health.model_dump()
+    shown: dict[str, object] = {
+        label: "never"
+        if (value := dumped[field]) is None
+        else f"{value:%Y-%m-%d %H:%M:%S %Z}"
+        if isinstance(value, datetime.datetime)
+        else value
+        for field, label in _LISTENER_COLUMNS
+    }
+    failed = [what for what in ("last_error", "last_catch_up_error") if dumped[what] is not None]
+    shown["Errors"] = "in the log" if failed else "none"
+    return shown
 
 
 BROWSABLE: Final[dict[str, tuple[str, ...]]] = {
