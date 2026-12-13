@@ -21,11 +21,9 @@
     api?: ConsistencyApi;
     /** the names shown for uids: the Secretary's, and none for an admin */
     names?: NamesSource;
-    /** where a person's profile is, the uid appended */
-    profiles?: string;
   }
 
-  let { api = consistencyApi, names: asking = noNames, profiles }: Props = $props();
+  let { api = consistencyApi, names: asking = noNames }: Props = $props();
 
   let consistency: Consistency | undefined = $state(undefined);
   let names: Names = $state({});
@@ -80,7 +78,7 @@
 </script>
 
 {#snippet person(uid: string)}
-  <PersonInline {uid} name={names[uid]} {profiles} />
+  <PersonInline {uid} name={names[uid]} />
 {/snippet}
 
 {#snippet everyone(uids: string[])}

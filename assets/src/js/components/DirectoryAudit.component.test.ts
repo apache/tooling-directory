@@ -31,7 +31,6 @@ const row = (overrides: Partial<AuditRow>): AuditRow => ({
 
 const NAMES: Record<string, string> = { humbedooh: 'Daniel Gruno', dle: 'Đồng Lễ' };
 const names = () => vi.fn(async () => NAMES);
-const PROFILES = 'https://agenda.example.org/users/';
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
@@ -71,17 +70,13 @@ describe("the directory's audit page", () => {
         row({ value: 'bt', change: 'removed', by: 'humbedooh', unexpected: true }),
         row({ by: 'directory', rosterChange: 7 })
       ]),
-      names: names(),
-      profiles: PROFILES
+      names: names()
     });
 
     const unexpected = await screen.findByRole('region', { name: 'Changed in LDAP round the roster' });
     const changed = within(unexpected).getByText('bt removed as a member').closest('tr')!;
-    // the profile is BAT's, so the link leaves this tool and says so
-    const who = within(changed).getByRole('link', { name: 'Daniel Gruno (BAT)' });
-    expect([who.getAttribute('href'), who.getAttribute('rel')]).toEqual([`${PROFILES}humbedooh`, 'noopener']);
-    // the outward arrow is what says it on screen (chapter 09)
-    expect(who.querySelector('.bi-box-arrow-up-right')).not.toBeNull();
+    // named, and linked to their page here
+    expect(within(changed).getByRole('link', { name: 'Daniel Gruno' }).getAttribute('href')).toBe('/people/humbedooh');
     expect(within(changed).getByText('cn=board').getAttribute('title')).toBe(BOARD);
     expect(within(unexpected).queryByText('jorn added as a member')).toBeNull();
 
@@ -90,14 +85,13 @@ describe("the directory's audit page", () => {
     expect(within(own).getByText('The directory')).toBeTruthy();
   });
 
-  it('shows the uid where it has no name, and links nobody where it has no profiles to link to', async () => {
+  it('shows the uid where it has no name, linked to their page all the same', async () => {
     // as an admin's page is drawn: names are the Secretary's alone
     render(DirectoryAudit, { api: holding([row({ value: 'bt', by: 'humbedooh', unexpected: true })]) });
 
     const unexpected = await screen.findByRole('region', { name: 'Changed in LDAP round the roster' });
     const changed = within(unexpected).getByText('bt added as a member').closest('tr')!;
-    expect(within(changed).getByText('humbedooh')).toBeTruthy();
-    expect(within(changed).queryByRole('link')).toBeNull();
+    expect(within(changed).getByRole('link', { name: 'humbedooh' }).getAttribute('href')).toBe('/people/humbedooh');
     expect(within(changed).queryByText('Daniel Gruno')).toBeNull();
   });
 

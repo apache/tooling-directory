@@ -18,8 +18,9 @@
 """Who a uid is, as the directory reads LDAP. See docs/directory.md.
 
 One account, and the groups it is in, are open to anyone signed in: a name and the addresses an account has are
-what any account can already read in LDAP, and BAT's person page asks them with the reader's session. Every
-account at once, and the accounts made in a period, are the Secretary's and an admin's of those signed in
+what any account can already read in LDAP, and BAT's person page asks them with the reader's session. So is the
+search, which answers uids and public names and nothing else - the committer search Whimsy gives every committer.
+Every account at once, and the accounts made in a period, are the Secretary's and an admin's of those signed in
 (AGENTS.md): BAT asks them with its JWT, through its client of the directory (apache/tooling-agenda
 `app/directory/client.py`).
 """
@@ -84,6 +85,19 @@ def _day(text: str | None, unbounded: datetime.date) -> datetime.date:
     if day.isoformat() != text:
         raise ValueError(f"{text!r} is not a day, YYYY-MM-DD")
     return day
+
+
+@API.route("/directory/search", methods=["GET"])
+async def directory_search() -> tuple[Any, int]:
+    """The accounts whose uid or public name holds `?q=`: `[{uid, name}]`, at most `people.SEARCHED_AT_ONCE`, in
+    the order `people.search` ranks them; none for fewer than two letters. Anyone signed in: a uid and a public
+    name are what anybody finds in Whimsy's committer search, and no address is answered. 503 until the
+    directory has read LDAP."""
+    try:
+        found = people.search(quart.request.args.get("q", ""))
+    except people.NotReadError as ex:
+        return {"error": str(ex)}, 503
+    return [{"uid": person.uid, "name": person.name} for person in found], 200
 
 
 @API.route("/directory/people/<uid>", methods=["GET"])

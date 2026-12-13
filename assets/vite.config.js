@@ -64,6 +64,7 @@ export default defineConfig(({ mode }) => {
                 preserveEntrySignatures: 'exports-only',
                 input: [
                     "src/js/pages/home.ts",
+                    "src/js/pages/people.ts",
                     "src/css/app.css",
                 ],
                 output: {

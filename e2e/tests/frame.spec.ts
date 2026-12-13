@@ -114,7 +114,7 @@ test('the frame takes the dark palette the machine asks for', async ({ page }) =
 });
 
 test('Escape in a dialog closes the dialog, and leaves a drawer that was opened under it', async ({ page }) => {
-  // a change to settle, so the page has a dialog to open: the harness has no LDAP to have one
+  // a change to settle, so the page has a dialog to open: nothing has changed in the harness's LDAP
   const row = {
     id: 7,
     at: '2025-03-20T03:00:00+00:00',

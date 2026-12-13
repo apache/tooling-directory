@@ -201,7 +201,7 @@ wheels = [
 [[package]]
 name = "asfauthz"
 version = "0.0.0"
-source = { git = "https://github.com/apache/tooling-authz?rev=6c8269bbe6325c555d0dc74893d93460b4f66fbe#6c8269bbe6325c555d0dc74893d93460b4f66fbe" }
+source = { git = "https://github.com/apache/tooling-authz?rev=2e93fb4fd0c0aa4edc25b815e131541ec501513b#2e93fb4fd0c0aa4edc25b815e131541ec501513b" }
 
 [package.optional-dependencies]
 quart = [
@@ -1691,7 +1691,7 @@ requires-dist = [
     { name = "aiosmtplib", specifier = "~=5.1" },
     { name = "aiosqlite", specifier = ">=0.22.1,<0.23.0" },
     { name = "alembic", specifier = "~=1.18" },
-    { name = "asfauthz", extras = ["tokens", "quart"], git = "https://github.com/apache/tooling-authz?rev=6c8269bbe6325c555d0dc74893d93460b4f66fbe" },
+    { name = "asfauthz", extras = ["tokens", "quart"], git = "https://github.com/apache/tooling-authz?rev=2e93fb4fd0c0aa4edc25b815e131541ec501513b" },
     { name = "asfpy", extras = ["aioldap"], git = "https://github.com/apache/infrastructure-asfpy.git?branch=main" },
     { name = "asfquart", specifier = "~=0.2.0" },
     { name = "markdown", specifier = "~=3.10" },

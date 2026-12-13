@@ -21,7 +21,8 @@
 This serves the app over plain HTTP with e2e/e2e-config.yaml, whose state directory is the
 gitignored state-e2e/, thrown away at every start so a run begins clean. It sets DIRECTORY_E2E=1 so
 the dev-only /e2e/login/<uid> route is enabled (see app/client/routes.py), which lets
-Playwright sign in as any uid with any role without going through ASF OAuth.
+Playwright sign in as any uid with any role without going through ASF OAuth. LDAP is in memory
+(`put_ldap_in`), with a few synthetic accounts and groups; BAT core and the roster answer nowhere.
 
 Run from the repository root:  python e2e/serve.py
 """
@@ -45,6 +46,44 @@ sys.path.insert(0, str(REPO_ROOT))
 import app.config  # noqa: E402
 import app.webapp  # noqa: E402  (must follow the DIRECTORY_E2E env var and sys.path setup)
 
+# Synthetic, as every fixture here is (AGENTS.md): the names are the design book's own examples.
+ACCOUNTS: dict[str, dict[str, list[str]]] = {
+    "jorn": {"cn": ["Jessica Orn"], "mail": ["jorn@example.org"]},
+    "dle": {"cn": ["Đồng Lễ"], "mail": ["dle@example.org", "dong.le@example.net"]},
+    "halldor": {"cn": ["Heiðrós Halldórsson"]},
+    "aline": {"cn": ["Aline Weinhold"], "mail": ["aline@example.org"]},
+}
+"""The accounts the e2e server's LDAP holds."""
+
+GROUPS: dict[tuple[str, str], tuple[list[str], list[str]]] = {
+    ("projects", "whimsy"): (["jorn", "dle", "aline"], ["jorn", "dle"]),
+    ("projects", "arbustum"): (["jorn"], []),
+    ("services", "board"): (["dle", "halldor"], []),
+    ("services", "pmc-chairs"): (["jorn"], []),
+}
+"""Each group's members and owners. Nobody is in cn=infrastructure-root or cn=tooling, so LDAP makes nobody an
+admin: the test login says who is."""
+
+
+def put_ldap_in() -> None:
+    """LDAP, in memory (tests/fakes/ldap.py), so that the people pages have people to show: the directory reads it at
+    start as it reads the Foundation's."""
+    import pytest
+
+    from tests.fakes.cases import ldap_at
+    from tests.fakes.ldap import PROJECTS, SERVICES, person_dn
+
+    server = ldap_at(pytest.MonkeyPatch(), ACCOUNTS)
+    for (where, cn), (members, owners) in GROUPS.items():
+        owned = {"owner": [person_dn(uid) for uid in owners]} if owners else {}
+        server.put(
+            f"cn={cn},{SERVICES if where == 'services' else PROJECTS}",
+            objectClass=["groupOfNames"],
+            cn=[cn],
+            member=[person_dn(uid) for uid in members],
+            **owned,
+        )
+
 
 def main(config_path: str = "e2e/e2e-config.yaml") -> None:
     uvloop.install()
@@ -58,6 +97,7 @@ def main(config_path: str = "e2e/e2e-config.yaml") -> None:
     shutil.rmtree(state_dir, ignore_errors=True)
 
     application = app.webapp.create_app(str(REPO_ROOT), config_path, development=True)
+    put_ldap_in()
     # The e2e server runs over plain HTTP, so the session cookie must not be
     # marked Secure (a Secure cookie is never sent back over HTTP), and so cannot carry the
     # `__Host-` prefix asfquart gives its name, which a browser refuses without Secure.

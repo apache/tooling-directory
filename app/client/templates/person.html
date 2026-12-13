@@ -1,0 +1,127 @@
+{% extends "layouts/base.html" %}
+
+{# One person (app/client/people.py): the person block as the page's heading (design book chapter 07), what LDAP
+   holds of the account, and their standing from BAT core. Their legal name and members.txt's addresses are on
+   their BAT profile, linked for them and the Secretaries only. #}
+
+{% block title %}
+  {{ uid }}
+{% endblock title %}
+
+{% block page_title %}
+  {% if person %}
+    {{ person.name or person.uid }}
+  {% else %}
+    {{ uid }}
+  {% endif %}
+{% endblock page_title %}
+
+{% block content %}
+  {% if not_read %}
+    <div class="bat-empty" data-testid="person-not-read">
+      <b>The directory has not read LDAP yet</b>
+      It reads every account when it starts. Try again in a minute.
+    </div>
+  {% else %}
+    {# the second line of the person block (chapter 07), under the name the page head carries #}
+    <p class="bat-person-sub mb-3" data-testid="person-sub">
+      <span class="bat-person-uid">{{ person.uid }}</span>
+      {% if standing == "member" %}
+        <span class="bat-person-status">Member</span>
+      {% elif standing == "emeritus" %}
+        <span class="bat-person-status">Emeritus</span>
+      {% elif standing == "deceased" %}
+        <span class="bat-person-status">Deceased</span>
+      {% endif %}
+    </p>
+    <div class="row g-3">
+      <div class="col-12 col-xl-6">
+        <section class="card"
+                 id="person-account"
+                 aria-labelledby="person-account-title">
+          <div class="card-header">
+            <h2 id="person-account-title">The account</h2>
+          </div>
+          <div class="card-body">
+            <dl class="mb-0">
+              <dt class="bat-office">Membership</dt>
+              <dd data-testid="person-standing">
+                {% if not standing_known %}
+                  <span class="text-muted">BAT cannot say just now.</span>
+                {% elif standing == "member" %}
+                  A member of the Foundation.
+                {% elif standing == "emeritus" %}
+                  An emeritus member of the Foundation.
+                {% elif standing == "deceased" %}
+                  A member of the Foundation, deceased.
+                {% else %}
+                  Not a member of the Foundation.
+                {% endif %}
+              </dd>
+              <dt class="bat-office">Email</dt>
+              <dd class="mb-0">
+                {% if person.mail %}
+                  <ul class="list-unstyled mb-0">
+                    {% for address in person.mail %}
+                      <li>
+                        <a href="mailto:{{ address }}">{{ address }}</a>
+                      </li>
+                    {% endfor %}
+                  </ul>
+                {% else %}
+                  <span class="text-muted">LDAP holds no address for the account.</span>
+                {% endif %}
+              </dd>
+            </dl>
+            {% if bat_profile %}
+              <p class="bat-roster-hint mb-0 mt-3" data-testid="person-private">
+                {{ "Your" if own else "Their" }} legal name and the addresses members.txt holds are on
+                <a href="{{ bat_profile }}" rel="noopener">{{ "your" if own else "their" }} BAT profile<i class="bi bi-box-arrow-up-right bat-away" aria-hidden="true"></i></a>,
+                for {{ "you" if own else "them" }} and the Secretaries only.
+              </p>
+            {% endif %}
+          </div>
+        </section>
+      </div>
+      <div class="col-12 col-xl-6">
+        <section class="card" id="person-ldap" aria-labelledby="person-ldap-title">
+          <div class="card-header">
+            <h2 id="person-ldap-title">In LDAP</h2>
+          </div>
+          <div class="card-body">
+            {% if groups is none %}
+              <p class="text-muted mb-0" data-testid="person-groups-unread">LDAP cannot be read just now.</p>
+            {% else %}
+              <h3 class="h6">Project groups</h3>
+              {% if groups.projects %}
+                <ul class="bat-ldap-groups" data-testid="person-projects">
+                  {% for cn, owner in groups.projects %}
+                    <li>
+                      <span class="bat-ldap-cn">{{ cn }}</span>
+                      {% if owner %}<span class="bat-office">Owner</span>{% endif %}
+                    </li>
+                  {% endfor %}
+                </ul>
+              {% else %}
+                <p class="text-muted">In no project group.</p>
+              {% endif %}
+              <h3 class="h6">Service groups</h3>
+              <p class="bat-roster-hint mt-0">Only cn=board and cn=pmc-chairs, the two that follow the roster.</p>
+              {% if groups.services %}
+                <ul class="bat-ldap-groups mb-0" data-testid="person-services">
+                  {% for cn in groups.services %}
+                    <li>
+                      <span class="bat-ldap-cn">{{ cn }}</span>
+                    </li>
+                  {% endfor %}
+                </ul>
+              {% else %}
+                <p class="text-muted mb-0">In neither.</p>
+              {% endif %}
+            {% endif %}
+          </div>
+        </section>
+      </div>
+    </div>
+  {% endif %}
+{% endblock content %}

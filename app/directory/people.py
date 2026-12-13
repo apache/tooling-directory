@@ -30,6 +30,7 @@ from __future__ import annotations
 import dataclasses
 import datetime
 import logging
+import unicodedata
 from typing import TYPE_CHECKING, Final
 
 import bonsai
@@ -120,6 +121,42 @@ async def read() -> Mapping[str, Person]:
 
 def find(uid: str) -> Person | None:
     return known().get(uid)
+
+
+SEARCHED_AT_ONCE: Final[int] = 50
+"""The most accounts one search answers: a reader narrows a search that finds more."""
+
+
+def _folded(text: str) -> str:
+    """`text` as a search compares it: without case, and without the marks on its letters, so that `zoe`
+    finds `Zoë` and `angstrom` finds `Ångström`."""
+    return "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c)).casefold()
+
+
+def search(term: str) -> list[Person]:
+    """The accounts whose uid or public name holds `term`, folded (`_folded`), at most `SEARCHED_AT_ONCE`: the
+    account the term is the uid of first, then uids that start with it, then names with a word that does, then
+    the rest, each in uid order. None for a term of fewer than two letters, which would find nearly everybody.
+    Raises `NotReadError` as `known` does."""
+    wanted = _folded(term.strip())
+    if len(wanted) < 2:
+        return []
+
+    def rank(person: Person) -> int | None:
+        uid = _folded(person.uid)
+        name = _folded(person.name or "")
+        if uid == wanted:
+            return 0
+        if uid.startswith(wanted):
+            return 1
+        if any(word.startswith(wanted) for word in name.split()):
+            return 2
+        if wanted in uid or wanted in name:
+            return 3
+        return None
+
+    ranked = sorted((found, person.uid, person) for person in known().values() if (found := rank(person)) is not None)
+    return [person for _, _, person in ranked[:SEARCHED_AT_ONCE]]
 
 
 NOT_WHEN_MADE: Final = datetime.date(2009, 5, 19)

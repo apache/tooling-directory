@@ -10,7 +10,6 @@ import type { Consistency, ConsistencyApi, Report } from '@/js/libs/directory-co
 // names the people in it, and says when the check last ran, that it has not, or that it could not.
 
 const NAMES: Record<string, string> = { stranger: 'Sam Stranger', gone: 'Gail One', unixer: 'Una Nix' };
-const PROFILES = 'https://agenda.example.org/users/';
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
@@ -89,8 +88,7 @@ describe('the check within LDAP', () => {
     });
     render(DirectoryConsistency, {
       api: holding(json(answered({ report: found }))),
-      names: async () => NAMES,
-      profiles: PROFILES
+      names: async () => NAMES
     });
     const region = await card();
 
@@ -98,16 +96,14 @@ describe('the check within LDAP', () => {
     expect(folded.textContent).toContain('Folded, merged into arbustum');
 
     const outside = within(region).getByText('cn=arbustum').closest('tr')!;
-    expect(within(outside).getByRole('link', { name: 'Sam Stranger (BAT)' }).getAttribute('href')).toBe(
-      `${PROFILES}stranger`
-    );
+    expect(within(outside).getByRole('link', { name: 'Sam Stranger' }).getAttribute('href')).toBe('/people/stranger');
     // a uid with no name known is shown as itself
-    expect(within(outside).getByRole('link', { name: 'ownerx (BAT)' }).getAttribute('href')).toBe(`${PROFILES}ownerx`);
+    expect(within(outside).getByRole('link', { name: 'ownerx' }).getAttribute('href')).toBe('/people/ownerx');
     expect(within(region).getByText('A committer with no account').closest('tr')!.textContent).toContain('ghost');
     const unix = within(region).getByText('In the unix group and not the role group').closest('tr')!;
-    expect(within(unix).getByRole('link', { name: 'Una Nix (BAT)' }).getAttribute('href')).toBe(`${PROFILES}unixer`);
+    expect(within(unix).getByRole('link', { name: 'Una Nix' }).getAttribute('href')).toBe('/people/unixer');
 
-    const gone = within(region).getByRole('link', { name: 'Gail One (BAT)' }).closest('tr')!;
+    const gone = within(region).getByRole('link', { name: 'Gail One' }).closest('tr')!;
     expect(gone.textContent).toContain('banned, and its login shell still lets it in; still in arbustum, committers');
     const said = region.textContent!.replace(/\s+/g, ' ');
     expect(said).toContain('12 accounts are banned or let in by no login shell');

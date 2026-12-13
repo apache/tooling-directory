@@ -73,7 +73,7 @@ override-dependencies = ["cryptography>=50.0,<51.0.0"]
 constraint-dependencies = ["bonsai~=1.5.4"]
 
 [tool.uv.sources]
-asfauthz = { git = "https://github.com/apache/tooling-authz", rev = "6c8269bbe6325c555d0dc74893d93460b4f66fbe" }
+asfauthz = { git = "https://github.com/apache/tooling-authz", rev = "2e93fb4fd0c0aa4edc25b815e131541ec501513b" }
 asfpy = { git = "https://github.com/apache/infrastructure-asfpy.git", branch = "main" }
 
 [build-system]

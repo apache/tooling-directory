@@ -36,7 +36,9 @@ feature.
   reads the directory is role-gated, not only the ones that change it - but one account
   and the groups it is in (`GET /api/directory/people/<uid>`, `.../groups`), which anyone
   signed in reads, as BAT's person page does: a name and the addresses an account has
-  are what any account can already read in LDAP. Every account at once is the
+  are what any account can already read in LDAP. So is the committer search
+  (`GET /api/directory/search`), which answers uids and public names and no address, as
+  Whimsy's committer search does for any committer. Every account at once is the
   Secretary's and an admin's. The
   directory holds the only LDAP write bind and an audit log of LDAP changes, and
   that log names people:

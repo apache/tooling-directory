@@ -50,20 +50,14 @@ async def test_the_test_login_does_not_exist_outside_the_e2e_harness(running_app
     assert response.status_code == 404
 
 
-async def test_home_shows_the_directory_to_a_secretary_with_names(authenticated_client, app_config, monkeypatch):
+async def test_home_shows_the_directory_to_a_secretary_with_names(authenticated_client):
     client = await authenticated_client("ada", "secretary")
 
     page = await (await client.get("/")).get_data(as_text=True)
 
     assert "data-roles='[\"secretary\"]'" in page
     assert re.search(r'id="directory-audit"\s+data-names="yes"', page)
-    # with no public url for BAT, nobody is linked: its url is where the directory asks it, not where a reader can
-    assert 'data-profiles=""' in page
     assert 'id="directory-consistency"' in page
-
-    monkeypatch.setattr(app_config.agenda, "public_url", "https://agenda.example.org")
-    page = await (await client.get("/")).get_data(as_text=True)
-    assert 'data-profiles="https://agenda.example.org/users/"' in page
 
 
 async def test_home_tells_somebody_without_a_role_why_there_is_no_directory(authenticated_client):
@@ -90,13 +84,13 @@ async def test_the_sidebar_offers_each_reader_the_pages_they_may_open(running_ap
     assert "Sign in</a>" in _sidebar(signed_out) and "Administration" not in signed_out
 
     secretary = await (await (await authenticated_client("ada", "secretary")).get("/")).get_data(as_text=True)
-    assert _sidebar_links(secretary) == ["Home", "Documentation"]
+    assert _sidebar_links(secretary) == ["Home", "People", "Documentation"]
     assert "<code>ada</code>" in _sidebar(secretary) and "Administration" not in secretary
     # the reader by uid alone: the test login's name for ada is "Named ada"
     assert "Named ada" not in secretary
 
     admin = await (await (await authenticated_client("zed", "admin")).get("/admin/data")).get_data(as_text=True)
-    assert _sidebar_links(admin) == ["Home", "Documentation", "Data browser", "Server status"]
+    assert _sidebar_links(admin) == ["Home", "People", "Documentation", "Data browser", "Server status"]
     assert re.search(r'aria-label="Data browser"[^>]*aria-current="page"', admin), "the page open is marked"
 
 
