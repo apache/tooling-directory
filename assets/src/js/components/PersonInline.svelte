@@ -13,7 +13,7 @@
 </script>
 
 {#if profiles}
-  <a href="{profiles}{uid}" rel="noopener">
+  <a href="{profiles}{encodeURIComponent(uid)}" rel="noopener">
     {name ?? uid}
     <span class="visually-hidden">(BAT)</span>
     <i class="bi bi-box-arrow-up-right bat-away" aria-hidden="true"></i>

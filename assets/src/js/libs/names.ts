@@ -1,6 +1,7 @@
-// The names the directory's pages show for uids. Every account's name is the Secretary's to read and nobody
-// else's (AGENTS.md): an admin reads the audit log, and is shown uids. `/api/directory/people` answers every
-// account at once, so a page asks it once and every card on it reads the same answer.
+// The names the directory's pages show for uids. The page shows them to the Secretary alone: an admin reads the
+// audit log and the checks (AGENTS.md), and is shown uids - though a row of the audit log for a change to an account
+// still says the name or the address before and after. `/api/directory/people` answers every account at once, so a
+// page asks it once and every card on it reads the same answer.
 
 import { jsonRequest, optional } from '@/js/http';
 

@@ -9,5 +9,5 @@ the ones marked *yours* are the roles you hold.
 ## Who can see what
 
 The directory holds personal data. The Secretary sees it, and the admins of this tool
-see its audit log and its checks, by uid. ASF members at large have no access. Who else
+see its audit log and its checks, with people shown by uid. ASF members at large have no access. Who else
 may read or change it is still to be decided.

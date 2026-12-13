@@ -49,7 +49,11 @@
       }
       for (const response of [unexpectedResponse, everyResponse, comparisonResponse]) {
         if (!response.ok) {
-          loadError = `Could not read the directory's audit log: ${await refusal(response)}`;
+          const refused = await refusal(response);
+          // reading the refusal takes a turn too, in which a newer read may have answered
+          if (read === reads) {
+            loadError = `Could not read the directory's audit log: ${refused}`;
+          }
           return;
         }
       }

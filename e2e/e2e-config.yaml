@@ -16,5 +16,7 @@ logging:
 # login (`DIRECTORY_E2E`). Port 1 on loopback refuses every connection.
 agenda:
   url: http://127.0.0.1:1
+  # where a person's profile is linked to: nothing is fetched from it
+  public_url: https://agenda.example.org
 roster:
   url: http://127.0.0.1:1

@@ -4,7 +4,9 @@ Admins (the Tooling team) look after the instance.
 
 *Home* shows admins the directory's audit log and its two checks, as it shows the
 Secretary, since the audit log is how a change made round the directory is found and
-settled. People are shown by uid: names are the Secretary's alone.
+settled. An admin may *Undo in LDAP* or *Keep* a change made round the roster, as the
+Secretary can. People are shown by uid; a change to an account still says the name or
+the address before and after.
 
 ## Server status
 

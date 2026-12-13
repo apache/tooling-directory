@@ -89,7 +89,7 @@ async def home() -> str:
         svelte_page="home",
         audit_roles=AUDIT_ROLES,
         names=user is not None and user.has_role(Role.SECRETARY),
-        profiles=f"{config.get().agenda.url.rstrip('/')}/users/",
+        profiles=f"{public}/users/" if (public := config.get().agenda.public_url) else None,
     )
 
 

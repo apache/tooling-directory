@@ -80,6 +80,8 @@ describe("the directory's audit page", () => {
     // the profile is BAT's, so the link leaves this tool and says so
     const who = within(changed).getByRole('link', { name: 'Daniel Gruno (BAT)' });
     expect([who.getAttribute('href'), who.getAttribute('rel')]).toEqual([`${PROFILES}humbedooh`, 'noopener']);
+    // the outward arrow is what says it on screen (chapter 09)
+    expect(who.querySelector('.bi-box-arrow-up-right')).not.toBeNull();
     expect(within(changed).getByText('cn=board').getAttribute('title')).toBe(BOARD);
     expect(within(unexpected).queryByText('jorn added as a member')).toBeNull();
 
@@ -300,5 +302,58 @@ describe('reads that overlap', () => {
     await new Promise((settle) => setTimeout(settle, 50));
 
     expect(shown.some((text) => text.includes('OLD difference'))).toBe(false);
+  });
+
+  it('lets no refusal still being read cover what a later read drew', async () => {
+    const api = holding([], compared({ checkedAt: '2025-06-18T03:45:00+00:00', differences: ['NEW difference'] }));
+    let release = () => {};
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        release = () => {
+          controller.enqueue(new TextEncoder().encode('503 Service Unavailable: busy'));
+          controller.close();
+        };
+      }
+    });
+    api.comparison
+      .mockResolvedValueOnce(new Response('503 Service Unavailable: busy', { status: 503 }))
+      .mockResolvedValueOnce(new Response(body, { status: 503 }));
+    render(DirectoryAudit, { api });
+    const user = userEvent.setup();
+
+    // the first Retry is refused, and its refusal is still being read when the second one answers
+    await user.click(await screen.findByRole('button', { name: 'Retry' }));
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    await screen.findByText('NEW difference');
+
+    release();
+    await new Promise((settle) => setTimeout(settle, 20));
+    expect(screen.queryByText(/Could not read the directory's audit log/)).toBeNull();
+  });
+
+  it('never shows the names of a read overtaken while it waited for them', async () => {
+    const api = holding([row({ value: 'bt', by: 'humbedooh', unexpected: true })]);
+    api.comparison.mockResolvedValueOnce(new Response('503 Service Unavailable: busy', { status: 503 }));
+    let releaseOld: () => void = () => undefined;
+    const names = vi
+      .fn<() => Promise<Record<string, string>>>()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            releaseOld = () => resolve({ humbedooh: 'OLD NAME' });
+          })
+      )
+      .mockResolvedValue(NAMES);
+    render(DirectoryAudit, { api, names });
+    const user = userEvent.setup();
+
+    // the first Retry waits on its names; the second, read after it, is drawn first
+    await user.click(await screen.findByRole('button', { name: 'Retry' }));
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect((await screen.findAllByText('Daniel Gruno')).length).toBeGreaterThan(0);
+
+    releaseOld();
+    await new Promise((settle) => setTimeout(settle, 20));
+    expect(screen.queryByText('OLD NAME')).toBeNull();
   });
 });

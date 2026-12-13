@@ -57,7 +57,7 @@ test('the Secretary keeps a change made round the roster, and the log says who k
   const round = page.getByRole('region', { name: 'Changed in LDAP round the roster' });
   // named, and linked to the profile in BAT, which the link says it leaves for
   const who = round.getByRole('link', { name: 'Jessica Orn (BAT)' });
-  await expect(who).toHaveAttribute('href', 'http://127.0.0.1:1/users/jorn');
+  await expect(who).toHaveAttribute('href', 'https://agenda.example.org/users/jorn');
   await expect(
     round.getByRole('button', { name: 'Undo in LDAP: take sneaky off cn=pmc-chairs as a member' })
   ).toBeVisible();
@@ -113,7 +113,7 @@ test('a report stubbed in names its people', async ({ page }) => {
   const checked = page.getByRole('region', { name: 'Checked within LDAP' });
   await expect(checked.getByRole('row').filter({ hasText: 'cn=arbustum' })).toContainText('Arbustum, which ended');
   const outside = checked.getByRole('row').filter({ hasText: 'cn=whimsy' });
-  await expect(outside.getByRole('link', { name: 'Jessica Orn (BAT)' })).toHaveAttribute('href', 'http://127.0.0.1:1/users/jorn');
+  await expect(outside.getByRole('link', { name: 'Jessica Orn (BAT)' })).toHaveAttribute('href', 'https://agenda.example.org/users/jorn');
   const closed = checked.getByRole('row').filter({ hasText: '/usr/sbin/nologin' });
   await expect(closed.getByRole('link', { name: 'Đồng Lễ (BAT)' })).toBeVisible();
   await expect(closed).toContainText('its login shell lets nobody in, and it is not banned; still in board');

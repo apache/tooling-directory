@@ -27,7 +27,8 @@ __all__ = ["AUDIT_ROLES", "DOCUMENTATION_ROLES", "EDITOR_ROLES", "Role"]
 
 EDITOR_ROLES: tuple[Role, ...] = (Role.SECRETARY,)
 """The roles that may see and change the directory: it holds personal data, so reading is theirs
-alone. Admin is not among them - Tooling maintains the instance, and does not read the directory.
+alone. Admin is not among them: an admin reads the audit log and the checks (`AUDIT_ROLES`), and the pages
+show them no names.
 A stand-in until the directory's access rules are decided (apache/tooling-migration, target-architecture)."""
 
 AUDIT_ROLES: tuple[Role, ...] = (*EDITOR_ROLES, Role.ADMIN)

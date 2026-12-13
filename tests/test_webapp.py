@@ -50,15 +50,20 @@ async def test_the_test_login_does_not_exist_outside_the_e2e_harness(running_app
     assert response.status_code == 404
 
 
-async def test_home_shows_the_directory_to_a_secretary_with_names(authenticated_client, app_config):
+async def test_home_shows_the_directory_to_a_secretary_with_names(authenticated_client, app_config, monkeypatch):
     client = await authenticated_client("ada", "secretary")
 
     page = await (await client.get("/")).get_data(as_text=True)
 
     assert "data-roles='[\"secretary\"]'" in page
     assert re.search(r'id="directory-audit"\s+data-names="yes"', page)
-    assert f'data-profiles="{app_config.agenda.url}/users/"' in page
+    # with no public url for BAT, nobody is linked: its url is where the directory asks it, not where a reader can
+    assert 'data-profiles=""' in page
     assert 'id="directory-consistency"' in page
+
+    monkeypatch.setattr(app_config.agenda, "public_url", "https://agenda.example.org")
+    page = await (await client.get("/")).get_data(as_text=True)
+    assert 'data-profiles="https://agenda.example.org/users/"' in page
 
 
 async def test_home_tells_somebody_without_a_role_why_there_is_no_directory(authenticated_client):
