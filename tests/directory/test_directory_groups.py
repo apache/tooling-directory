@@ -20,25 +20,20 @@
 
 from __future__ import annotations
 
-import re
 from typing import Any
 
 import bonsai
 import pytest
 
 from app.directory import ldap, people
-
-PEOPLE = "ou=people,dc=apache,dc=org"
-
-
-def dn(uid: str) -> str:
-    return f"uid={uid},{PEOPLE}"
-
+from tests.fakes.cases import ldap_at
+from tests.fakes.ldap import Server
+from tests.fakes.ldap import person_dn as dn
 
 GROUPS: dict[str, dict[str, dict[str, list[str]]]] = {
     ldap.Project.base(): {
         "arbustum": {"member": [dn("bt"), dn("rwest")], "owner": [dn("bt")]},
-        "boyau": {"member": [dn("rwest")], "owner": []},
+        "boyau": {"member": [dn("rwest")]},
         "carrack": {"member": [dn("someone")], "owner": [dn("someone")]},
     },
     ldap.Service.base(): {
@@ -51,36 +46,16 @@ GROUPS: dict[str, dict[str, dict[str, list[str]]]] = {
 }
 
 
-class FakeConnection:
-    """Answers a search for the groups holding a dn, as LDAP would: `member=` or `owner=` that dn."""
-
-    def __init__(self) -> None:
-        self.searches: list[tuple[str, str]] = []
-
-    async def search(self, base: str, filter_exp: str, attrlist: list[str]) -> list[dict[str, list[str]]]:
-        self.searches.append((base, filter_exp))
-        asked = set(re.findall(r"\((member|owner)=([^)]+)\)", filter_exp))
-        return [
-            {"cn": [cn], **{k: v for k, v in group.items() if k in attrlist}}
-            for cn, group in GROUPS.get(base, {}).items()
-            if any(who in group.get(attribute, []) for attribute, who in asked)
-        ]
-
-    async def __aenter__(self) -> FakeConnection:
-        return self
-
-    async def __aexit__(self, *exc_info: Any) -> bool:
-        return False
-
-
 @pytest.fixture
-def known(monkeypatch) -> FakeConnection:
-    """bt and rwest have accounts; nobody else does."""
-    conn = FakeConnection()
-    monkeypatch.setattr(ldap, "connect", lambda: conn)
+def known(monkeypatch) -> Server:
+    """bt and rwest have accounts; nobody else does. LDAP holds the groups of `GROUPS`."""
+    server = ldap_at(monkeypatch, {})
+    for base, groups in GROUPS.items():
+        for cn, attributes in groups.items():
+            server.put(f"cn={cn},{base}", objectClass=["groupOfNames"], cn=[cn], **attributes)
     accounts = {uid: people.Person(uid, name, ()) for uid, name in (("bt", "Bea Tree"), ("rwest", "Rae West"))}
     monkeypatch.setattr(people, "find", accounts.get)
-    return conn
+    return server
 
 
 async def test_the_groups_of_an_account_are_each_project_with_whether_it_owns_it_and_board_or_pmc_chairs(
@@ -110,7 +85,7 @@ async def test_no_account_is_404_and_ldap_is_not_asked(authenticated_client, kno
     assert response.status_code == 404
     # the route's own answer, not the API's catch-all
     assert await response.get_json() == {"error": "no account nobody"}
-    assert known.searches == []
+    assert known.asked == []
 
 
 async def test_before_the_directory_has_read_ldap_the_answer_is_503(authenticated_client, monkeypatch) -> None:
@@ -123,7 +98,7 @@ async def test_before_the_directory_has_read_ldap_the_answer_is_503(authenticate
 
 
 async def test_ldap_that_cannot_be_read_now_is_503(authenticated_client, known, monkeypatch) -> None:
-    async def refuse(*_args: Any) -> list[Any]:
+    def refuse(*_args: Any) -> list[Any]:
         raise bonsai.ConnectionError("LDAP is down")
 
     monkeypatch.setattr(known, "search", refuse)
@@ -143,5 +118,5 @@ async def test_without_a_session_the_groups_are_refused(running_app) -> None:
 async def test_ldap_is_asked_only_for_the_service_groups_the_roster_decides(authenticated_client, known) -> None:
     assert (await (await authenticated_client("jorn")).get("/api/directory/people/bt/groups")).status_code == 200
 
-    services = [query for base, query in known.searches if base == ldap.Service.base()]
+    services = [query for base, query, _ in known.asked if base == ldap.Service.base()]
     assert services == [f"(&(member={dn('bt')})(|(cn=board)(cn=pmc-chairs)))"]
