@@ -108,8 +108,4 @@
       The check within LDAP at {{ report_failed.at.strftime("%Y-%m-%d %H:%M:%S %Z") }} failed; the log says why.
     {% endif %}
   </p>
-
-  <p>
-    <a href="{{ url_for('client.admin.data') }}">Browse the database</a>
-  </p>
 {% endblock content %}
