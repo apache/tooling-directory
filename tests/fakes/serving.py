@@ -206,3 +206,23 @@ class Fake:
         """Answer `route`, or every route, with `status` and `body` as JSON: a shape the route would not
         write, for a client's test of what it makes of one."""
         self._instead[route] = lambda _route: json_answer(status, body)
+
+
+class SecretaryRecordsFake(Fake):
+    """Secretary records on loopback, where the app asks it (`secretary_records.url`): every account's public name, from
+    `public_names` (`app.secretary_records.client`)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.public_names: dict[str, str] = {}
+        """The public name iclas.txt gives each uid."""
+
+    def routes(self) -> list[web.RouteDef]:
+        return [web.get("/api/public-names", self._public_names, name="public-names")]
+
+    def unavailable_answer(self, route: str) -> web.Response:
+        del route  # it has one
+        return plain_answer(ServiceUnavailable("iclas.txt cannot be read: FileNotFoundError"))
+
+    async def _public_names(self, _request: web.Request) -> web.Response:
+        return json_answer(200, {"public_names": self.public_names})

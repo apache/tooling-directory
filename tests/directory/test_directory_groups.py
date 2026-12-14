@@ -98,7 +98,7 @@ async def test_before_the_directory_has_read_ldap_the_answer_is_503(authenticate
 
 
 async def test_ldap_that_cannot_be_read_now_is_503(authenticated_client, known, monkeypatch) -> None:
-    def refuse(*_args: Any) -> list[Any]:
+    def refuse(*_args: Any, **_kwargs: Any) -> list[Any]:
         raise bonsai.ConnectionError("LDAP is down")
 
     monkeypatch.setattr(known, "search", refuse)

@@ -200,10 +200,15 @@ class Connection:
         self._conn = conn
         self._one_at_a_time = asyncio.Lock()
 
-    async def search(self, base: str, filter_exp: str | None, attrlist: list[str]) -> list[LDAPEntry]:
+    async def search(
+        self, base: str, filter_exp: str | None, attrlist: list[str], *, one_level: bool = False
+    ) -> list[LDAPEntry]:
+        """The entries under `base` that `filter_exp` matches, at any depth; with `one_level`, only those directly
+        under it, as Whimsy reads a group base (`ASF.search_one`)."""
+        scope = LDAPSearchScope.ONELEVEL if one_level else LDAPSearchScope.SUBTREE
         async with self._one_at_a_time:
             return await self._conn.search(
-                base, LDAPSearchScope.SUBTREE, filter_exp=filter_exp, attrlist=attrlist, timeout=TIMEOUT_SECONDS
+                base, scope, filter_exp=filter_exp, attrlist=attrlist, timeout=TIMEOUT_SECONDS
             )
 
     async def add(self, entry: LDAPEntry) -> Any:

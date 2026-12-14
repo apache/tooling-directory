@@ -151,7 +151,9 @@ class Server:
                 listed.status = 0
         return entry
 
-    def search(self, base: str, filter_exp: str | None, attributes: list[str]) -> list[bonsai.LDAPEntry]:
+    def search(
+        self, base: str, filter_exp: str | None, attributes: list[str], *, one_level: bool = False
+    ) -> list[bonsai.LDAPEntry]:
         self.searches += 1
         self.asked.append((base, filter_exp, list(attributes)))
         condition = _parse(filter_exp or "(objectClass=*)")[0]
@@ -161,7 +163,8 @@ class Server:
         found = [
             stored
             for dn, stored in sorted(self.entries.items())
-            if (dn == base or dn.endswith("," + base)) and (filter_exp is None or _matches(stored, condition))
+            if (dn.partition(",")[2] == base if one_level else dn == base or dn.endswith("," + base))
+            and (filter_exp is None or _matches(stored, condition))
         ]
         return [self._entry(stored, attributes) for stored in found]
 
@@ -237,8 +240,10 @@ class _Connection:
     def __init__(self, server: Server) -> None:
         self._server = server
 
-    async def search(self, base: str, filter_exp: str | None, attrlist: list[str]) -> list[bonsai.LDAPEntry]:
-        return self._server.search(base, filter_exp, attrlist)
+    async def search(
+        self, base: str, filter_exp: str | None, attrlist: list[str], *, one_level: bool = False
+    ) -> list[bonsai.LDAPEntry]:
+        return self._server.search(base, filter_exp, attrlist, one_level=one_level)
 
     async def add(self, entry: bonsai.LDAPEntry) -> None:
         _guarded("add", entry)

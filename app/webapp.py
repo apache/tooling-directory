@@ -64,7 +64,7 @@ def _ensure_state_dir(app_config: AppConfig) -> None:
 
 
 def _register_routes(quart_app: base.QuartApp) -> None:
-    from app import api, client
+    from app import api, client, public
 
     quart_schema.QuartSchema(
         quart_app,
@@ -75,6 +75,7 @@ def _register_routes(quart_app: base.QuartApp) -> None:
 
     quart_app.register_blueprint(api.API)
     quart_app.register_blueprint(client.CLIENT)
+    quart_app.register_blueprint(public.PUBLIC)
 
 
 def _setup_context(quart_app: base.QuartApp, app_config: AppConfig) -> None:
