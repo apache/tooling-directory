@@ -1,0 +1,62 @@
+{% extends "layouts/base.html" %}
+
+{# The public files (app/client/public_files.py): one card, a table of the five files in the order Whimsy's /public/
+   lists them (design book chapter 15). A file not built yet says so in words, across the two cells it has no value
+   for. #}
+
+{% block title %}
+  Public files
+{% endblock title %}
+
+{% block page_title %}
+  Public files
+{% endblock page_title %}
+
+{% block page_subtitle %}
+  <span class="text-muted align-middle">The files of LDAP the directory publishes, as Whimsy does.</span>
+{% endblock page_subtitle %}
+
+{% block content %}
+  <section class="card" id="public-files" aria-labelledby="public-files-title">
+    <div class="card-header">
+      <h2 id="public-files-title">In the shapes Whimsy writes them</h2>
+    </div>
+    <div class="card-body">
+      <div class="table-responsive">
+        <table class="table table-sm mb-0" data-testid="public-files">
+          <thead>
+            <tr>
+              <th scope="col">File</th>
+              <th scope="col">Lists</th>
+              <th scope="col">Last changed</th>
+              <th scope="col" class="text-end">Size</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in rows %}
+              <tr data-testid="public-file-{{ row.name }}">
+                {# whole: a name is an identifier, and the global word-break would cut it mid-word (chapter 15) #}
+                <th scope="row" class="text-nowrap">
+                  <a class="font-monospace"
+                     href="{{ url_for('public.' ~ row.name.removesuffix('.json') ) }}">{{ row.name }}</a>
+                </th>
+                <td>{{ row.lists }}</td>
+                {% if row.changed_at %}
+                  <td class="bat-roster-day">{{ row.changed_at.strftime("%Y-%m-%d %H:%M") }} UTC</td>
+                  <td class="bat-roster-day text-end">{{ size(row.size) }}</td>
+                {% else %}
+                  <td colspan="2" class="text-muted">Not built yet</td>
+                {% endif %}
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <p class="bat-roster-hint mb-0 mt-3">
+        Anybody may read each file, from any origin, at
+        <span class="font-monospace">{{ origin }}/public/</span> and its name. They are built from LDAP every quarter of an
+        hour, and a file keeps the time it last changed until what it holds changes.
+      </p>
+    </div>
+  </section>
+{% endblock content %}

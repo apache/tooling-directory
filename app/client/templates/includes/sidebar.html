@@ -41,6 +41,7 @@
       {% if current_user %}
         {# the people glyph: chapter 06 gives it to who a record names #}
         {{ sidebar_link('client.people_search', 'bi-people', 'People') }}
+        {{ sidebar_link('client.public_files', 'bi-filetype-json', 'Public files') }}
       {% endif %}
       {% if current_user and current_user.has_any_role(documentation_roles) %}
         {{ sidebar_link('client.documentation', 'bi-question-circle', 'Documentation') }}
