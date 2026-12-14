@@ -1067,6 +1067,24 @@ body.bat-drawer-open .bat-backdrop {
   color: var(--bat-muted);
 }
 
+/* A public file's name (/public-files): an identifier, so it is broken only between its common prefix and the rest,
+   which the page sets as two inline blocks, and never mid-word; on one line where the row is wide enough (chapter
+   15). Not a <wbr>, which Chromium breaks at whatever white-space says. */
+.bat-file-name {
+  overflow-wrap: normal;
+}
+
+/* a link's underline does not reach into an inline block */
+.bat-file-name > span {
+  text-decoration: inherit;
+}
+
+@media (width >= 768px) {
+  .bat-file-name {
+    white-space: nowrap;
+  }
+}
+
 /* An account's LDAP groups, as BAT's roster person page lists them: a group's cn is an identifier somebody types
    into an LDAP query, so it is set as one. */
 .bat-ldap-cn {

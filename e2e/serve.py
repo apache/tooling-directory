@@ -83,6 +83,17 @@ def put_ldap_in() -> None:
             member=[person_dn(uid) for uid in members],
             **owned,
         )
+    # a unix group and an auth group, so that every base the public files read is there (app/directory/public.py)
+    uids = sorted(ACCOUNTS)
+    server.put(
+        "cn=committers,ou=groups,dc=apache,dc=org", objectClass=["posixGroup"], cn=["committers"], memberUid=uids
+    )
+    server.put(
+        "cn=secretary,ou=auth,ou=groups,dc=apache,dc=org",
+        objectClass=["groupOfNames"],
+        cn=["secretary"],
+        member=[person_dn(uids[0])],
+    )
 
 
 def main(config_path: str = "e2e/e2e-config.yaml") -> None:

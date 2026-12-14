@@ -217,6 +217,9 @@ them, from any origin (`Access-Control-Allow-Origin: *`), as on Whimsy. people.a
 others read them in the browser, and about 1,700 clients that send no referer. Once the comparison with Whimsy's
 files holds, httpd on whimsy.apache.org sends each URL here (apache/tooling-migration, phase 3).
 
+The page `/public-files`, in the sidebar for anyone signed in (`app/client/public_files.py`), lists the five with
+what each holds, when it last changed and its size, or that it is not built yet.
+
 Each file has the shape Whimsy's generator writes (`www/roster/public_ldap_*.rb`): the same keys in the same
 order, every list sorted, JSON indented by two with letters outside ASCII as themselves. Each base is read one
 level deep, as Whimsy reads it: `ou=people`, `ou=groups` (the unix groups, by `memberUid`), `ou=project`,

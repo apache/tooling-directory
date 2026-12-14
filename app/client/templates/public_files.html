@@ -1,0 +1,78 @@
+{% extends "layouts/base.html" %}
+
+{# The public files (app/client/public_files.py): one card, a table of the five files by name, as Whimsy's /public/
+   lists them (design book chapter 15). Each row says when what the file holds last changed, and under it when a build
+   last made it, so that a file left as it was by a build that could not read its source shows its age. A file never
+   built says so in words, across the two cells it has no value for. Below 768 px the description drops (chapter 18):
+   the name says which file it is. #}
+
+{% block title %}
+  Public files
+{% endblock title %}
+
+{% block page_title %}
+  Public files
+{% endblock page_title %}
+
+{% block page_subtitle %}
+  <span class="text-muted align-middle">The files of LDAP the directory publishes, as Whimsy does.</span>
+{% endblock page_subtitle %}
+
+{% block content %}
+  <section class="card" id="public-files" aria-labelledby="public-files-title">
+    <div class="card-header">
+      <h2 id="public-files-title">Five files, by name</h2>
+    </div>
+    <div class="card-body">
+      <div class="table-responsive">
+        <table class="table mb-0"
+               data-testid="public-files"
+               aria-labelledby="public-files-title">
+          <thead>
+            <tr>
+              <th scope="col">File</th>
+              <th scope="col" class="d-none d-md-table-cell">Lists</th>
+              <th scope="col">Last changed</th>
+              <th scope="col" class="text-end">Size</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in rows %}
+              <tr data-testid="public-file-{{ row.name }}">
+                {# an identifier: whole where the row is wide, else broken only after its common prefix (.bat-file-name) #}
+                <th scope="row">
+                  {# named whole: across two inline blocks a browser names the link with a space between them #}
+                  <a class="font-monospace bat-file-name"
+                     aria-label="{{ row.name }}"
+                     href="{{ url_for('public.' ~ row.name.removesuffix('.json') ) }}"><span class="d-inline-block">public_ldap_</span><span class="d-inline-block">{{ row.name.removeprefix("public_ldap_") }}</span></a>
+                </th>
+                <td class="d-none d-md-table-cell">{{ row.lists }}</td>
+                {% if row.changed_at %}
+                  <td>
+                    <time datetime="{{ row.changed_at.isoformat() }}">{{ when(row.changed_at) }}</time>
+                    <div class="bat-roster-hint" data-testid="public-file-built">
+                      {% if row.built_at %}
+                        Built <time datetime="{{ row.built_at.isoformat() }}">{{ when(row.built_at) }}</time>
+                      {% else %}
+                        Kept from before the app started; not built since
+                      {% endif %}
+                    </div>
+                  </td>
+                  <td class="bat-roster-day text-end">{{ size(row.size) }}</td>
+                {% else %}
+                  <td colspan="2" class="text-muted">Not built</td>
+                {% endif %}
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <p class="bat-roster-hint mb-0 mt-3">
+        Anybody may read each file, from any origin, at
+        <span class="font-monospace">{{ origin }}/public/</span> and its name. A build reads LDAP every quarter of an
+        hour. A file keeps the time it last changed until what it holds changes. A build that cannot read the file's
+        source leaves the file as it was, and its time of build grows old.
+      </p>
+    </div>
+  </section>
+{% endblock content %}
