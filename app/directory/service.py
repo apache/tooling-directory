@@ -27,7 +27,7 @@ import sqlmodel
 from sqlmodel import col
 
 from app import db as database
-from app.directory.tables import AccountCreated, DirectoryAudit, RosterCursor
+from app.directory.tables import AccountCreated, DirectoryAudit, PublicComparison, RosterCursor
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -117,3 +117,16 @@ async def get_accounts_created() -> Mapping[str, AccountCreated]:
     async with database.session() as session:
         rows = (await session.execute(sqlmodel.select(AccountCreated))).scalars().all()
     return {row.uid: row for row in rows}
+
+
+async def get_public_comparisons() -> Mapping[str, PublicComparison]:
+    """The last comparison of each public file with Whimsy's, by file."""
+    async with database.session() as session:
+        rows = (await session.execute(sqlmodel.select(PublicComparison))).scalars().all()
+    return {row.name: row for row in rows}
+
+
+async def save_public_comparison(row: PublicComparison) -> None:
+    async with database.session() as session:
+        await session.merge(row)
+        await session.commit()

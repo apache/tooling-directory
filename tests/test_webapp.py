@@ -30,7 +30,7 @@ async def test_the_database_is_migrated_to_head_at_startup(running_app):
     async with db.session() as session:
         revision = (await session.execute(sqlalchemy.text("SELECT version_num FROM alembic_version"))).scalar_one()
 
-    assert revision == "0003"
+    assert revision == "0004"
 
 
 async def test_home_offers_a_sign_in_to_somebody_signed_out(running_app):
@@ -90,7 +90,15 @@ async def test_the_sidebar_offers_each_reader_the_pages_they_may_open(running_ap
     assert "Named ada" not in secretary
 
     admin = await (await (await authenticated_client("zed", "admin")).get("/admin/data")).get_data(as_text=True)
-    assert _sidebar_links(admin) == ["Home", "People", "Public files", "Documentation", "Data browser", "Server status"]
+    assert _sidebar_links(admin) == [
+        "Home",
+        "People",
+        "Public files",
+        "Documentation",
+        "Data browser",
+        "Server status",
+        "Comparison with Whimsy",
+    ]
     assert re.search(r'aria-label="Data browser"[^>]*aria-current="page"', admin), "the page open is marked"
 
 
@@ -183,7 +191,7 @@ async def test_an_admin_sees_the_server_status_and_the_data_browser(authenticate
     status = await client.get("/admin/server-status")
     assert status.status_code == 200
     text = await status.get_data(as_text=True)
-    assert "0003" in text
+    assert "0004" in text
     # Admin is told how many Secretaries there are, never who: the uid is the Secretary's own
     assert "1 Secretary, from the roster" in text
     assert "2 admins" in text

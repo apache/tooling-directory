@@ -31,8 +31,9 @@ import sqlalchemy
 
 from app import config, db, directory, pubsub
 from app.db.models import DBBase
-from app.directory import drift, people, roles
+from app.directory import comparison, drift, people, public, roles
 from app.directory import service as directory_service
+from app.when import when
 
 from . import ADMIN
 
@@ -113,12 +114,48 @@ BROWSABLE: Final[dict[str, tuple[str, ...]]] = {
     # not `detail`, which says why a change of the roster's failed, and can name the uid it was for
     "rostercursor": ("consumer", "applied_through", "stopped_at", "at"),
     "accountcreated": ("uid", "stamp", "source", "note"),
+    # not `seen`, a list of paths that the comparison page shows
+    "publiccomparison": ("name", "checked_at", "failed", "agrees_since"),
 }
 """Each table an admin may browse, with the columns shown. Name no column holding personal data: a
 name, an address, anything from a document."""
 
 NOT_BROWSABLE: Final[frozenset[str]] = frozenset({"directoryaudit"})
 """The tables deliberately kept out of the browser, because what they hold is the Secretary's."""
+
+
+SHOWN: Final = 200
+"""The most differences of one file the comparison page lists: on a deployment whose names are test data, every account
+differs."""
+
+
+@ADMIN.route("/public-comparison")
+async def public_comparison() -> str:
+    """Each public file against Whimsy's copy (`app.directory.comparison`): where they differ, never what either
+    holds."""
+    now = datetime.datetime.now(datetime.UTC)
+    held = await directory_service.get_public_comparisons()
+    files = []
+    for name in public.FILES:
+        row = held.get(name)
+        lasting = comparison.lasting(row, now) if row else []
+        files.append(
+            {
+                "name": name,
+                "row": row,
+                "lasting": lasting[:SHOWN],
+                "lasting_count": len(lasting),
+                "recent_count": len(row.seen) - len(lasting) if row else 0,
+            }
+        )
+    return await quart.render_template(
+        "public_comparison.html",
+        files=files,
+        whimsy=config.get().whimsy,
+        lasting_for=int(comparison.LASTING.total_seconds() // 60),
+        shown=SHOWN,
+        when=when,
+    )
 
 
 @ADMIN.route("/data")

@@ -42,6 +42,11 @@ roster:
   # set together with the roster's own roster.of_record
   of_record: false                              # default: false
 
+# Where Whimsy serves its public files: after each build the directory compares its own with them, and the admin
+# page "Comparison with Whimsy" shows where they differ. Leave it out and nothing is compared.
+# whimsy:
+#   url: https://whimsy.apache.org                    # https, or http to 127.0.0.1 only
+
 # LDAP, which the directory reads and writes. Leave the block out and it reads nothing: a dev instance
 # needs no LDAP. Who holds a role comes from it - admins are the members of cn=infrastructure-root and
 # cn=tooling - and from the roster - the Secretaries.

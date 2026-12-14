@@ -45,6 +45,9 @@
                   <a class="font-monospace bat-file-name"
                      aria-label="{{ row.name }}"
                      href="{{ url_for('public.' ~ row.name.removesuffix('.json') ) }}"><span class="d-inline-block">public_ldap_</span><span class="d-inline-block">{{ row.name.removeprefix("public_ldap_") }}</span></a>
+                  {% if row.compared %}
+                    <div class="bat-roster-hint" data-testid="public-file-compared">{{ row.compared }}</div>
+                  {% endif %}
                 </th>
                 <td class="d-none d-md-table-cell">{{ row.lists }}</td>
                 {% if row.changed_at %}

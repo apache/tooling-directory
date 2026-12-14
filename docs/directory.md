@@ -242,6 +242,33 @@ roster cannot, the file it feeds; and where a reading finds nothing for a file -
 generators guard them - that file. Each file built is kept in the state directory (`public/`) and read back as the
 app starts, so a restart serves the last file; a file never built answers 503, never an empty file.
 
+### The comparison with Whimsy
+
+Before httpd on whimsy.apache.org sends a file's URL here, the file has to agree with Whimsy's copy for two weeks
+(apache/tooling-directory#50). With `whimsy.url` set, the directory compares each file with
+`<whimsy.url>/public/<file>` after each build (`app/directory/comparison.py`), as parsed JSON, key by key; a list is
+compared whole. Without it, nothing is compared.
+
+A difference counts once it has lasted 75 minutes (`comparison.LASTING`): Whimsy builds the projects and services
+files once an hour, so a change shows in one copy before the other. A difference is one pair of values at one place:
+where either value changes, its time starts again, so a roster that grows while Whimsy is an hour behind is not taken
+for a difference that lasted. A place that agrees again is kept for 75 minutes, so a difference that comes and goes
+still counts. A file agrees from the first comparison in which nothing has lasted, and stops agreeing when something
+does. A file the directory has not built, or whose copy Whimsy does not give - no answer, one that is not 200 (a
+redirect is not followed), more than 50 MB, or not JSON - is recorded as not compared: the pages then say since when
+nothing has been compared, and after two and a half hours without a comparison the agreement starts again.
+
+What is kept, in `publiccomparison`, is where the two differ - a path such as `people/<uid>/name`, with when it was
+first and last seen - and never what either holds: a value can be a person's name. The pair of values is kept only as
+a digest keyed for the running process, so a restart starts every difference's time again. The admin page **Comparison with Whimsy**
+(`/admin/public-comparison`) lists each file's lasting differences, the first 200, and `/public-files` says for each
+file whether it agrees and since when.
+
+Every field is compared, on every deployment. On agenda-dev the names come from test data in Secretary records and
+the committees and podlings from BAT's test files, so the people file's names and the projects file's `pmc`,
+`officer` and `podling` differ there by design; the rest of the files comes from the Foundation's LDAP and is
+compared as in production.
+
 ## How it runs
 
 One process, `hypercorn 'app.webapp:create_app()'`, with BAT core and the roster in processes of their own. Its

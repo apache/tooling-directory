@@ -31,7 +31,7 @@ from asfauthz.quart import optional
 from asfauthz.quart.service_http import RefusedError, UnavailableError
 
 from app import directory, pubsub
-from app.directory import people, public, roles
+from app.directory import comparison, people, public, roles
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -74,8 +74,10 @@ def _then[**P](
 
 @TASKS.cron("*/15 * * * *")
 async def build_the_public_files() -> None:
-    """Every quarter of an hour: build the public files again (`public.build`), as Whimsy's crons do."""
+    """Every quarter of an hour: build the public files again (`public.build`), as Whimsy's crons do, and compare them
+    with Whimsy's (`comparison.compare`)."""
     await public.build()
+    await comparison.compare()
 
 
 @TASKS.cron("45 3 * * *")
@@ -117,6 +119,7 @@ def setup(quart_app: QuartApp, app_config: AppConfig, test_environment: bool) ->
         # the test runs it
         if not test_environment:
             await public.build()
+            await comparison.compare()
 
     @quart_app.before_serving
     async def read_and_listen() -> None:

@@ -128,6 +128,21 @@ class ServiceConfig(pydantic.BaseModel):
         return origin(url)
 
 
+class WhimsyConfig(pydantic.BaseModel):
+    """Whimsy, whose public files the directory's are compared with (`app.directory.comparison`)."""
+
+    url: str
+    """Where Whimsy serves `/public/`, `https://host` with no path: `https://whimsy.apache.org`."""
+
+    @pydantic.field_validator("url")
+    @classmethod
+    def _an_origin(cls, url: str) -> str:
+        """https, or plain http to a loopback address alone (`asfauthz.quart.service_settings.origin`)."""
+        from asfauthz.quart.service_settings import origin  # see setup_app_config, on importing it here
+
+        return origin(url)
+
+
 class AgendaConfig(ServiceConfig):
     public_url: str | None = None
     """Where readers reach BAT, `https://host` - not `url`, which is where this service asks it and may be a
@@ -176,6 +191,9 @@ class AppConfig(pydantic.BaseModel):
     roster: RosterConfig
     """Where the roster answers: the directory reads its change log, its record and its bodies there
     (`app.roster.client`), and checks the JWTs it signs against its keys."""
+    whimsy: WhimsyConfig | None = None
+    """Where Whimsy serves its public files: after each build the directory compares its own with them
+    (`app.directory.comparison`). None, and nothing is compared."""
     secretary_records: ServiceConfig | None = None
     """Where Secretary records answers: the directory reads every account's public name there, for the public people
     file (`app.secretary_records.client`). None, and that file is not built."""
