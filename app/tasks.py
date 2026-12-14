@@ -15,9 +15,9 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""What the directory does besides answering a request: the hourly catch-up on the roster's changes and the daily
-check, the two pubsub topics it hears - the roster's changes and LDAP's - and its first reading of LDAP and of the
-roles once it serves (`setup`).
+"""What the directory does besides answering a request: the hourly catch-up on the roster's changes, the daily
+check and the public files every quarter of an hour, the two pubsub topics it hears - the roster's changes and LDAP's
+- and its first reading of LDAP, of the roles and for the public files once it serves (`setup`).
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ from asfauthz.quart import optional
 from asfauthz.quart.service_http import RefusedError, UnavailableError
 
 from app import directory, pubsub
-from app.directory import people, roles
+from app.directory import people, public, roles
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -72,6 +72,12 @@ def _then[**P](
     return and_the_roles
 
 
+@TASKS.cron("*/15 * * * *")
+async def build_the_public_files() -> None:
+    """Every quarter of an hour: build the public files again (`public.build`), as Whimsy's crons do."""
+    await public.build()
+
+
 @TASKS.cron("45 3 * * *")
 async def check_the_directory_against_the_roster() -> None:
     """Once a day: read LDAP again and compare it with the roster."""
@@ -107,6 +113,10 @@ def setup(quart_app: QuartApp, app_config: AppConfig, test_environment: bool) ->
 
     async def read() -> None:
         await asyncio.gather(directory.reread(), roles.refresh())
+        # after the first reading rather than beside it, which reads LDAP already; under test, as every task, when
+        # the test runs it
+        if not test_environment:
+            await public.build()
 
     @quart_app.before_serving
     async def read_and_listen() -> None:

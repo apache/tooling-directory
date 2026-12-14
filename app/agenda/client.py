@@ -19,12 +19,15 @@
 
 from __future__ import annotations
 
-from typing import Final, Literal, cast
+from typing import TYPE_CHECKING, Final, Literal, cast
 
 from asfauthz.quart import optional
 from asfauthz.quart.service_http import RefusedError, Remote, UnavailableError, remote
 
-__all__ = ["STANDINGS", "RefusedError", "Standing", "UnavailableError", "standing"]
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+__all__ = ["STANDINGS", "RefusedError", "Standing", "UnavailableError", "public_names", "standing"]
 
 type Standing = Literal["member", "emeritus", "deceased"]
 """Where members.txt lists somebody: among the active members, the emeritus ones, or the deceased."""
@@ -46,3 +49,14 @@ async def standing(uid: str) -> Standing | None:
     if held is not None and held not in STANDINGS:
         raise UnavailableError("BAT answered a standing its route does not write")
     return cast("Standing | None", held)
+
+
+async def public_names() -> Mapping[str, str]:
+    """`GET /api/people/public-names`: the public name iclas.txt gives each account, by uid. `UnavailableError` where
+    BAT cannot say - its 503, no answer, or an answer its route does not write - and `RefusedError` where it refuses
+    the directory."""
+    answer = await _agenda().get("api", "people", "public-names")
+    names = answer.get("public_names") if isinstance(answer, dict) else None
+    if not isinstance(names, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in names.items()):
+        raise UnavailableError("BAT answered public names its route does not write")
+    return names

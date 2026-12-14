@@ -208,6 +208,35 @@ from `iclas.txt` or committee-info. The answer is kept in memory beside the comp
 cannot finish - no committers group, no register of podlings, a comparison that failed first - says when
 and why beside the last answer it had. Like the comparison, it reports and changes nothing.
 
+## The public files
+
+The directory publishes the five files Whimsy publishes of LDAP, at the paths Whimsy serves them
+(`app/public/`, `app/directory/public.py`): `/public/public_ldap_people.json`, `public_ldap_groups.json`,
+`public_ldap_projects.json`, `public_ldap_services.json` and `public_ldap_authgroups.json`. Anybody may read
+them, from any origin (`Access-Control-Allow-Origin: *`), as on Whimsy. people.apache.org, home.apache.org and
+others read them in the browser, and about 1,700 clients that send no referer. Once the comparison with Whimsy's
+files holds, httpd on whimsy.apache.org sends each URL here (apache/tooling-migration, phase 3).
+
+Each file has the shape Whimsy's generator writes (`www/roster/public_ldap_*.rb`): the same keys in the same
+order, every list sorted, JSON indented by two with letters outside ASCII as themselves. Each base is read one
+level deep, as Whimsy reads it: `ou=people`, `ou=groups` (the unix groups, by `memberUid`), `ou=project`,
+`ou=services` and `ou=auth` (by `member`, or `memberUid` where a group has no `member`). Beside LDAP:
+
+- **people**: the name is the public name iclas.txt gives, which BAT answers the directory alone
+  (`GET /api/people/public-names`), else LDAP's `cn`; the creation date is the directory's correction where it has
+  one, else LDAP's stamp as written. An account that may not log in (its `loginShell`, as Whimsy's
+  `Person#banned?` reads it) is `noLogin`, without its urls and key fingerprints. `apldaptest` is left out.
+- **projects**: `pmc` for a PMC's group, `officer` with the chair or holder for a group named after another body
+  that section 1 of committee-info lists, and `podling` with the status in the Incubator's register - the roster's
+  current bodies and podlings (`app.roster.client`).
+- **projects** and **services** leave out `apldap`, which Infra prefers not publicised; groups and auth do not.
+
+The files are built every quarter of an hour (`app/tasks.py`) and once after the first reading of LDAP. A file
+whose content is unchanged keeps the time it changed, which it serves as `Last-Modified`, so a reader that asks
+with `If-Modified-Since` gets 304. Where LDAP cannot be read every file stays as it was; where BAT or the roster
+cannot, the file it feeds. A file never built answers 503, never an empty file. Whimsy writes the projects file's
+`roster_counts` one per line; the values are the same.
+
 ## How it runs
 
 One process, `hypercorn 'app.webapp:create_app()'`, with BAT core and the roster in processes of their own. Its

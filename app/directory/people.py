@@ -267,6 +267,13 @@ def accounts_created(since: datetime.date, until: datetime.date) -> AccountsCrea
     )
 
 
+def stamp_of(uid: str, stamp: str | None) -> str | None:
+    """When the account `uid` was made, as Whimsy publishes it: its correction's stamp where the directory has one,
+    and otherwise `stamp`, what LDAP says, as LDAP writes it - whether or not a day can be read from it."""
+    corrected = _CACHE.corrections.get(uid)
+    return corrected.stamp if corrected is not None else stamp
+
+
 async def read_corrections() -> None:
     """Read the creation dates answered before LDAP's (`service.get_accounts_created`). Once, as the app starts
     and before it first reads LDAP: only a migration changes them."""
