@@ -106,14 +106,17 @@ class PublicComparison(DBBase, table=True):
     name: str = sqlmodel.Field(primary_key=True)
     """The file: `public_ldap_people.json` and the rest."""
     checked_at: datetime.datetime | None = sqlmodel.Field(default=None, sa_column=sqlalchemy.Column(UTCDateTime))
+    """When a comparison was last tried, made or not."""
+    compared_at: datetime.datetime | None = sqlmodel.Field(default=None, sa_column=sqlalchemy.Column(UTCDateTime))
+    """When a comparison was last made; None before the first."""
     failed: str | None = sqlmodel.Field(default=None)
     """Why the last comparison could not be made - the directory's file not built, or Whimsy's not read; None where it
     was made."""
-    seen: dict[str, str] = sqlmodel.Field(
+    seen: dict[str, dict[str, str]] = sqlmodel.Field(
         default_factory=dict, sa_column=sqlalchemy.Column(sqlalchemy.JSON, nullable=False)
     )
-    """Each place the two differ, as a path (`people/<uid>/name`), with when it was first seen, in ISO 8601: a
-    place that agreed again is dropped."""
+    """Each place the two differ, as a path (`people/<uid>/name`), with when its pair of values was first seen and when
+    it was last seen, in ISO 8601, and a digest of the pair keyed for this process: never a value."""
     agrees_since: datetime.datetime | None = sqlmodel.Field(default=None, sa_column=sqlalchemy.Column(UTCDateTime))
     """Since when no difference has lasted (`comparison.LASTING`); None while one does, or before the first
     comparison."""

@@ -71,8 +71,10 @@ def _compared(row: PublicComparison | None, now: datetime.datetime) -> str | Non
     """What the comparison with Whimsy found of one file, in words; None where nothing is compared."""
     if config.get().whimsy is None:
         return None
-    if row is None or row.checked_at is None:
+    if row is None or row.compared_at is None:
         return "Not compared with Whimsy yet"
+    if row.failed is not None:
+        return f"Not compared with Whimsy since {when(row.compared_at)}"
     if row.agrees_since is not None:
         return f"Agrees with Whimsy since {when(row.agrees_since)}"
     count = len(comparison.lasting(row, now))

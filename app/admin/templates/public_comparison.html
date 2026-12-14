@@ -36,13 +36,20 @@
           {% else %}
             <dl class="mb-0">
               <dt class="bat-office">Last compared</dt>
-              <dd>
-                {{ when(file.row.checked_at) if file.row.checked_at else "never" }}
-                {% if file.row.failed %}<span class="text-muted">: {{ file.row.failed }}</span>{% endif %}
-              </dd>
+              <dd>{{ when(file.row.compared_at) if file.row.compared_at else "Never" }}</dd>
+              {% if file.row.failed %}
+                <dt class="bat-office">Last tried</dt>
+                <dd data-testid="comparison-failed">
+                  {{ when(file.row.checked_at) }}<span class="text-muted">: {{ file.row.failed }}</span>
+                </dd>
+              {% endif %}
               <dt class="bat-office">Agrees</dt>
               <dd data-testid="comparison-agrees">
-                {% if file.row.agrees_since %}
+                {% if not file.row.compared_at %}
+                  Not compared yet
+                {% elif file.row.failed %}
+                  Not known: nothing compared since {{ when(file.row.compared_at) }}
+                {% elif file.row.agrees_since %}
                   Since {{ when(file.row.agrees_since) }}
                 {% else %}
                   No: {{ file.lasting_count }} lasting difference{{ "s" if file.lasting_count != 1 }}

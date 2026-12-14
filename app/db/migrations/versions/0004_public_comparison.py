@@ -47,6 +47,7 @@ def upgrade() -> None:
         "publiccomparison",
         sa.Column("name", _TEXT(), nullable=False),
         sa.Column("checked_at", _TIME(timezone=True), nullable=True),
+        sa.Column("compared_at", _TIME(timezone=True), nullable=True),
         sa.Column("failed", _TEXT(), nullable=True),
         sa.Column("seen", sa.JSON(), nullable=False),
         sa.Column("agrees_since", _TIME(timezone=True), nullable=True),
