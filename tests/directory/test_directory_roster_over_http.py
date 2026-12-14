@@ -46,9 +46,12 @@ if TYPE_CHECKING:
 
 @pytest.fixture
 def with_ldap(monkeypatch) -> None:
+    """LDAP configured, and in memory and empty (`tests.fakes.ldap`): the app's first reading runs beside the test
+    once LDAP is configured, and against a host that does not resolve it held the loop for the resolver's timeout."""
     monkeypatch.setattr(
         config.get(), "ldap", config.LDAPConfig(uri="ldap://example.invalid", binddn="cn=test", bindpw="")
     )
+    stand_in(monkeypatch, Server())
 
 
 @pytest.fixture
