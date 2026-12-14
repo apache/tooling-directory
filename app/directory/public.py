@@ -361,12 +361,24 @@ def _keep(name: str, content: bytes, at: datetime.datetime) -> None:
     partial.replace(path)
 
 
+_BUILT: Final[dict[str, datetime.datetime]] = {}
+"""When a build last made each file, changed or not, since the app started: a file read back at startup (`load`) and
+not built since has none."""
+
+
 def served(name: str) -> Published | None:
     """The file `name` as the last build that made it left it; None for one never built."""
     return _PUBLISHED.get(name)
 
 
+def built(name: str) -> datetime.datetime | None:
+    """When a build last made the file `name`, whether or not what it holds changed; None where none has since the
+    app started. A file whose source cannot be read keeps its last build's time, and grows old."""
+    return _BUILT.get(name)
+
+
 def _publish(name: str, content: Mapping[str, Any], at: datetime.datetime) -> None:
+    _BUILT[name] = at
     written = as_published(content)
     held = _PUBLISHED.get(name)
     if held is None or held.content != written:
@@ -430,3 +442,4 @@ async def build() -> None:
 def forget() -> None:
     """Drop every file built from memory, as a restart would before `load`. For tests."""
     _PUBLISHED.clear()
+    _BUILT.clear()

@@ -21,7 +21,8 @@ what it lists, and when it last changed. The files themselves are anybody's (`ap
 from __future__ import annotations
 
 import dataclasses
-from typing import TYPE_CHECKING, Final
+import datetime
+from typing import Final
 
 import quart
 
@@ -30,17 +31,14 @@ from app.directory import public
 
 from . import CLIENT
 
-if TYPE_CHECKING:
-    import datetime
-
 LISTS: Final[dict[str, str]] = {
-    public.PEOPLE: "Every account: its public name, when it was made, and whether it may log in",
+    public.AUTH: "The auth groups under ou=auth",
     public.GROUPS: "The unix groups under ou=groups, by uid",
+    public.PEOPLE: "Every account: its public name, when it was made, and whether it may log in",
     public.PROJECTS: "The project groups: members and owners, and which are PMCs, committees and podlings",
     public.SERVICES: "The service groups under ou=services",
-    public.AUTH: "The auth groups under ou=auth",
 }
-"""What each file lists, in the order Whimsy's /public/ has them."""
+"""What each file lists, in the order of their names, as Whimsy's /public/ lists them: the order the page shows."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -48,15 +46,24 @@ class Row:
     name: str
     lists: str
     changed_at: datetime.datetime | None
-    """When the file last changed; None for one not built yet."""
+    """When what the file holds last changed; None for one not built."""
+    built_at: datetime.datetime | None
+    """When a build last made the file, changed or not; None where none has since the app started."""
     size: int | None
 
 
 def _size(octets: int) -> str:
-    """`octets` as a reader reads a file's size: in kB below a megabyte, else in MB."""
-    if octets < 1_000_000:
-        return f"{max(1, round(octets / 1000))} kB"
+    """`octets` as a reader reads a file's size: in kB below a megabyte, as it rounds, else in MB."""
+    kilo = max(1, round(octets / 1000))
+    if kilo < 1000:
+        return f"{kilo} kB"
     return f"{octets / 1_000_000:.1f} MB"
+
+
+def _when(at: datetime.datetime) -> str:
+    """A time as the design book writes one (chapter 07): absolute, with the zone - `Mon 14 Dec 2026, 20:16 UTC`."""
+    at = at.astimezone(datetime.UTC)
+    return f"{at:%a} {at.day} {at:%b %Y, %H:%M} UTC"
 
 
 @CLIENT.route("/public-files")
@@ -65,7 +72,15 @@ async def public_files() -> str:
     rows = []
     for name, lists in LISTS.items():
         held = public.served(name)
-        rows.append(Row(name, lists, held.changed_at if held else None, len(held.content) if held else None))
+        rows.append(
+            Row(
+                name,
+                lists,
+                held.changed_at if held else None,
+                public.built(name),
+                len(held.content) if held else None,
+            )
+        )
     return await quart.render_template(
-        "public_files.html", rows=rows, size=_size, origin=config.get().base.public_url.rstrip("/")
+        "public_files.html", rows=rows, size=_size, when=_when, origin=config.get().base.public_url.rstrip("/")
     )
