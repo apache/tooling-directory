@@ -21,6 +21,7 @@ LDAP gives `people.NOT_WHEN_MADE` (apache/tooling-migration#40)."""
 from __future__ import annotations
 
 import datetime
+import hashlib
 import re
 
 import pytest
@@ -43,6 +44,11 @@ ACCOUNTS = {
 does not date."""
 
 EVERY_DAY = (datetime.date.min, datetime.date.max)
+
+LOADED: str = "c4629b538fb9b69ec6dc08aa4aa3abbb87cf9fa4d3fd7099bd8f73772c81d2c8"
+"""The sha256 of every correction migration 0003 loads, a line `uid stamp note` each, sorted: as compared, entry by
+entry, with `override-dates.rb` at the Whimsy commit the data file names. A stamp changed is a date the directory
+publishes that Whimsy does not, and a checksum keeps the uids out of the test."""
 
 
 @pytest.fixture(autouse=True)
@@ -72,6 +78,8 @@ async def test_the_migrated_database_holds_whimsys_corrections_and_none_says_the
     assert {row.source for row in held.values()} == {"whimsy:override-dates"}
     # the svn revision where the correction comes from the svn log, and one note in words
     assert sum(1 for row in held.values() if row.note is not None and re.fullmatch(r"r\d+", row.note)) == 593
+    lines = sorted(f"{uid} {row.stamp} {row.note or ''}" for uid, row in held.items())
+    assert hashlib.sha256("\n".join(lines).encode()).hexdigest() == LOADED
     days = {ldap.day_of(row.stamp, uid) for uid, row in held.items()}
     assert None not in days
     assert people.NOT_WHEN_MADE not in days
@@ -95,6 +103,14 @@ async def test_an_account_ldap_dates_the_day_it_moved_without_a_correction_is_un
 
 async def test_an_account_read_again_on_its_change_event_keeps_its_correction(read) -> None:
     await people.refresh_person("old")
+
+    created = people.accounts_created(*EVERY_DAY)
+    assert created is not None
+    assert created.days["old"] == datetime.date(2003, 4, 18)
+
+
+async def test_a_change_event_that_names_the_uid_in_another_case_keeps_the_correction(read) -> None:
+    await people.refresh_person("OLD")
 
     created = people.accounts_created(*EVERY_DAY)
     assert created is not None

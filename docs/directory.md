@@ -126,7 +126,7 @@ answers only to a search that names it. The day is kept beside the accounts, not
 answer: `client.accounts_created(since, until)` says who got an account in a period, for the reporting
 digest, and `GET /api/directory/accounts-created` answers it - not under `/people/`, where it would be the route
 of an account of that name. It answers
-the last reading that succeeded, with when it began and how many accounts LDAP gives no creation date; a
+the last reading that succeeded, with when it began and how many accounts have no creation date it can give; a
 period is covered only where its last day had ended, in UTC, before that reading began. Where LDAP is not
 configured, or dates no account at all, it answers None, not an empty answer that would say nobody arrived.
 
