@@ -39,6 +39,9 @@ async def test_the_first_reading_is_stopped_before_the_database_closes(app, monk
         try:
             await asyncio.Event().wait()
         except asyncio.CancelledError:
+            # a reading's own unwinding takes a step or two - a session rolled back and closed - and it is the end of
+            # that the database has to outlast, not the cancel
+            await asyncio.sleep(0.05)
             database_open_when_stopped.append(db.is_ready())
             raise
 
@@ -48,6 +51,8 @@ async def test_the_first_reading_is_stopped_before_the_database_closes(app, monk
     monkeypatch.setattr(directory, "reread", outlasts_the_app)
     monkeypatch.setattr(roles, "refresh", nothing)
     shutil.copyfile(_migrated_db_template, db.db_path())
+    # what Quart waits for a background task before it cancels it, which the stand-in would outlast
+    app.config["BACKGROUND_TASK_SHUTDOWN_TIMEOUT"] = 0.1
 
     running = quart.testing.app.TestApp(app, startup_timeout=60, shutdown_timeout=60)
     await running.__aenter__()
