@@ -20,6 +20,8 @@ each built from LDAP in memory, BAT's public names and the roster's bodies and p
 
 from __future__ import annotations
 
+import asyncio
+import dataclasses
 import json
 from typing import Any
 
@@ -34,7 +36,6 @@ AUTH = "ou=auth,ou=groups,dc=apache,dc=org"
 BY = "uid=root,ou=people,dc=apache,dc=org"
 
 ACCOUNTS: dict[str, dict[str, list[str]]] = {
-    # out of uid order, as LDAP answers
     "zed": {
         "cn": ["Zoë Ångström"],
         "loginShell": ["/bin/bash"],
@@ -86,11 +87,13 @@ ENTRIES = dict(
         _group(SERVICES, "legacy", "20220101000000Z", memberUid=["zed"]),
         _group(SERVICES, "apldap", "20260101000000Z", member=_dns("zed")),
         _group(AUTH, "secretary", "20210101000000Z", member=_dns("amy")),
+        _group(AUTH, "apldap", "20200101000000Z", member=_dns("bob")),
+        _group(PROJECTS, "unixish", "20200101000000Z", memberUid=["zed"]),
     ]
 )
-"""A group of `ou=groups` and one Infra prefers not publicised; a PMC's project group, a committee's, a podling's and
-an office's;
-a service group by dn and one by uid; an auth group."""
+"""A group of `ou=groups` and one Infra prefers not publicised; a PMC's project group, a committee's, a podling's, an
+office's, and one with `memberUid` alone; a service group by dn and one by uid; two auth groups, one of them the
+group Infra prefers not publicised, which the auth file publishes all the same."""
 
 BODIES = (
     {"id": "arbustum", "kind": "pmc", "name": "Arbustum", "chair": "zed"},
@@ -119,6 +122,14 @@ def world(running_app, monkeypatch, bat, roster_fake):
     bat.public_names = dict(NAMES)
     roster_fake.lists(*BODIES)
     roster_fake.podlings = list(PODLINGS)
+    reading = public.read
+
+    async def out_of_order() -> public.Reading:
+        """What LDAP answered, each list backwards: the fake answers in dn order, which is already the files'."""
+        found = await reading()
+        return public.Reading(**{field.name: getattr(found, field.name)[::-1] for field in dataclasses.fields(found)})
+
+    monkeypatch.setattr(public, "read", out_of_order)
     return server
 
 
@@ -187,12 +198,13 @@ async def test_the_projects_file_marks_pmcs_officers_and_podlings_and_leaves_apl
     found = _file(public.PROJECTS)
 
     assert found["lastTimestamp"] == "20250202000000Z"
-    assert found["project_count"] == 4
+    assert found["project_count"] == 5
     assert found["roster_counts"] == {
         "arbustum": {"members": 3, "owners": 2},
         "brand": {"members": 1, "owners": 1},
         "secretary": {"members": 1, "owners": 1},
         "seedling": {"members": 1, "owners": 1},
+        "unixish": {"members": 0, "owners": 0},
     }
     assert found["projects"]["arbustum"] == {
         "createTimestamp": "20100101000000Z",
@@ -204,9 +216,11 @@ async def test_the_projects_file_marks_pmcs_officers_and_podlings_and_leaves_apl
         "owners": ["amy", "zed"],
         "pmc": True,
     }
-    # a committee by its chair, an office by its holder
+    # a committee by its chair; an office is no committee in Whimsy's list, and has none
     assert found["projects"]["brand"]["officer"] == "mia"
-    assert found["projects"]["secretary"]["officer"] == "amy"
+    assert "officer" not in found["projects"]["secretary"]
+    # a project group's people are its `member`s alone, as Whimsy reads one
+    assert found["projects"]["unixish"]["members"] == []
     assert "pmc" not in found["projects"]["brand"]
     assert found["projects"]["seedling"]["podling"] == "current"
     assert {"pmc", "officer"}.isdisjoint(found["projects"]["seedling"])
@@ -221,7 +235,7 @@ async def test_the_services_and_auth_files_read_member_then_memberuid_and_leave_
     assert services["services"]["tooling"]["roster"] == ["bob", "mia"]
     assert services["services"]["legacy"]["roster"] == ["zed"]
     assert services["lastTimestamp"] == "20240303000000Z"
-    assert (auth["auth_count"], auth["roster_counts"]) == (1, {"secretary": 1})
+    assert (auth["auth_count"], auth["roster_counts"]) == (2, {"apldap": 1, "secretary": 1})
     assert list(auth["auth"]["secretary"]) == [
         "createTimestamp",
         "modifyTimestamp",
@@ -241,6 +255,9 @@ async def test_each_file_keeps_whimsys_order_of_keys(world) -> None:
     assert list(_file(public.SERVICES)) == ["lastTimestamp", "service_count", "roster_counts", "services"]
     assert list(_file(public.AUTH)) == ["lastTimestamp", "auth_count", "roster_counts", "auth"]
     assert list(_file(public.PROJECTS)["projects"]["seedling"])[-1] == "podling"
+    assert list(_file(public.GROUPS)["groups"]) == list(_file(public.GROUPS)["roster_counts"]) == ["apldap", "member"]
+    assert list(_file(public.SERVICES)["services"]) == ["legacy", "tooling"]
+    assert list(_file(public.AUTH)["auth"]) == ["apldap", "secretary"]
 
 
 async def test_a_file_is_written_as_whimsy_writes_it(world) -> None:
@@ -253,6 +270,10 @@ async def test_a_file_is_written_as_whimsy_writes_it(world) -> None:
     assert '  "people_count": 4,\n' in text
     # a letter outside ASCII as itself, as Ruby's JSON writes it
     assert "Zoë Ångström" in text
+    projects = public.served(public.PROJECTS)
+    assert projects is not None
+    # a project's counts on one line, as Whimsy's `Counts#to_json` writes them
+    assert '\n    "arbustum": {"members":3,"owners":2},\n' in projects.content.decode("utf-8")
 
 
 async def test_without_bats_names_the_people_file_is_left_as_it_was(world, bat) -> None:
@@ -306,6 +327,8 @@ async def test_a_reader_that_has_the_file_is_told_it_has_not_changed(world, runn
     )
 
     assert again.status_code == 304
+    by_etag = await client.get("/public/public_ldap_groups.json", headers={"If-None-Match": first.headers["ETag"]})
+    assert by_etag.status_code == 304
 
 
 async def test_a_file_never_built_is_not_served_as_empty(running_app) -> None:
@@ -356,3 +379,56 @@ async def test_names_bat_does_not_write_as_its_route_does_leave_the_people_file_
 
     assert public.served(public.PEOPLE) is None
     assert public.served(public.GROUPS) is not None
+
+
+async def test_a_reading_that_finds_nobody_leaves_the_people_file_as_it_was(world) -> None:
+    await public.build()
+    before = public.served(public.PEOPLE)
+    for uid in ACCOUNTS:
+        del world.entries[person_dn(uid).lower()]
+
+    await public.build()
+
+    assert public.served(public.PEOPLE) == before
+
+
+async def test_one_build_at_a_time_so_an_older_one_never_puts_back_what_a_newer_one_replaced(
+    world, monkeypatch
+) -> None:
+    from app.agenda import client as agenda
+
+    answering = asyncio.Event()
+    asked = 0
+
+    async def slow_then_quick() -> dict[str, str]:
+        nonlocal asked
+        asked += 1
+        if asked == 1:
+            await answering.wait()
+        return dict(NAMES)
+
+    monkeypatch.setattr(agenda, "public_names", slow_then_quick)
+    older = asyncio.create_task(public.build())
+    await asyncio.sleep(0)
+    world.put(person_dn("new"), objectClass=["person"], uid=["new"], cn=["New"], createTimestamp=["20261201000000Z"])
+    newer = asyncio.create_task(public.build())
+    await asyncio.sleep(0.05)
+    answering.set()
+    await asyncio.gather(older, newer)
+
+    assert "new" in _file(public.PEOPLE)["people"]
+
+
+async def test_a_restart_serves_the_files_the_last_build_kept(world) -> None:
+    await public.build()
+    before = {name: public.served(name) for name in public.FILES}
+
+    public.forget()
+    public.load()
+
+    after = {name: public.served(name) for name in public.FILES}
+    assert all(held is not None for held in after.values())
+    assert {name: held.content for name, held in after.items() if held is not None} == {
+        name: held.content for name, held in before.items() if held is not None
+    }
+    assert after[public.PEOPLE].changed_at == before[public.PEOPLE].changed_at  # type: ignore[union-attr]

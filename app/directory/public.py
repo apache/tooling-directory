@@ -23,16 +23,19 @@ URL here once the comparison with Whimsy's file holds.
 
 The files are built from one reading of LDAP every quarter of an hour (`build`), with the public names BAT gives
 (`app.agenda.client.public_names`), the corrected creation dates (`people.stamp_of`) and the roster's bodies and
-podlings. A source that cannot be read leaves the files it feeds as the last build made them, and a file never built
-is not served (`served`). Nothing here is personal data: Whimsy publishes all of it.
+podlings. A source that cannot be read, or a reading that finds nothing, leaves the files it feeds as the last build
+made them. Each file built is kept in the state directory too, and read back as the app starts (`load`), so that a
+restart serves the last file rather than none. Nothing here is personal data: Whimsy publishes all of it.
 """
 
 from __future__ import annotations
 
 import dataclasses
 import datetime
+import hashlib
 import json
 import logging
+import os
 import re
 from typing import TYPE_CHECKING, Any, Final
 
@@ -42,10 +45,12 @@ from asfauthz.quart.service_http import RefusedError, UnavailableError
 from app import config
 from app.agenda import client as agenda
 from app.directory import ldap, people
+from app.loop_lock import LoopLock
 from app.roster import client as roster
 from app.roster.record import Kind
 
 if TYPE_CHECKING:
+    import pathlib
     from collections.abc import Iterable, Mapping, Sequence
 
     from bonsai import LDAPEntry
@@ -119,11 +124,12 @@ def _uids(dns: Iterable[str]) -> tuple[str, ...]:
 
 
 def _group(entry: LDAPEntry, members: str) -> Group:
-    """`entry` as a group whose people are under `members`: `memberUid` for the uids themselves; `member` for dns, and
-    `memberUid` where a group has no `member`, as Whimsy reads a service group."""
+    """`entry` as a group whose people are under `members`: `memberUid` for the uids themselves, as Whimsy reads a
+    unix group; `member` for dns, as it reads a project group; `member or memberUid` for dns, and the uids themselves
+    where a group has no `member`, as it reads a service or an auth group."""
     dn = str(entry.dn)
-    held = _values(entry, "memberUid") if members == "memberUid" else _uids(_values(entry, "member"))
-    if members == "member" and not held:
+    held: Sequence[str] = _values(entry, "memberUid") if members == "memberUid" else _uids(_values(entry, "member"))
+    if members == "member or memberUid" and not held:
         held = _values(entry, "memberUid")
     return Group(
         name=dn.split(",", 1)[0].split("=", 1)[1],
@@ -176,8 +182,8 @@ async def read() -> Reading:
         accounts=[found for entry in accounts if (found := _account(entry)) is not None],
         groups=[_group(entry, "memberUid") for entry in groups],
         projects=[_group(entry, "member") for entry in projects],
-        services=[_group(entry, "member") for entry in services],
-        auth=[_group(entry, "member") for entry in auth],
+        services=[_group(entry, "member or memberUid") for entry in services],
+        auth=[_group(entry, "member or memberUid") for entry in auth],
     )
 
 
@@ -240,8 +246,8 @@ def auth_file(auth: Iterable[Group]) -> dict[str, Any]:
 
 @dataclasses.dataclass(frozen=True)
 class Committees:
-    """What the projects file adds to a project group of the roster: which are PMCs, who chairs or holds each other
-    body section 1 of committee-info lists, and each podling's status in the Incubator's register."""
+    """What the projects file adds to a project group of the roster: which are PMCs, who chairs each committee that
+    is no PMC, and each podling's status in the Incubator's register."""
 
     pmcs: frozenset[str]
     officers: Mapping[str, str]
@@ -249,16 +255,20 @@ class Committees:
 
 
 def committees_of(bodies: Iterable[Mapping[str, Any]], podlings: Iterable[roster.Podling]) -> Committees:
-    """`bodies` as `GET /api/roster/bodies` lists them, and the register's podlings. A body that is no PMC is Whimsy's
-    `officer`: a board or a President's committee, or an office, by whoever chairs or holds it."""
+    """`bodies` as `GET /api/roster/bodies` lists them, and the register's podlings. Whimsy's `officer` is the chair
+    of a committee that is no PMC - a board or a President's committee. An office is none: Whimsy's list of
+    committees leaves the offices out (`Committee.parse_committee_info_nocache`)."""
     pmcs: set[str] = set()
     officers: dict[str, str] = {}
     for body in bodies:
         if body.get("kind") == Kind.PMC:
             pmcs.add(body["id"])
-        elif (who := body.get("chair") or body.get("holder")) is not None:
-            officers[body["id"]] = who
+        elif body.get("kind") in _COMMITTEES and body.get("chair") is not None:
+            officers[body["id"]] = body["chair"]
     return Committees(frozenset(pmcs), officers, {podling.id: podling.status for podling in podlings})
+
+
+_COMMITTEES: Final = frozenset({Kind.BOARD_COMMITTEE, Kind.PRESIDENTS_COMMITTEE})
 
 
 def projects_file(projects: Iterable[Group], committees: Committees) -> dict[str, Any]:
@@ -284,7 +294,7 @@ def projects_file(projects: Iterable[Group], committees: Committees) -> dict[str
         }
         if group.name in committees.pmcs:
             entry["pmc"] = True
-        elif group.name in committees.officers:
+        if group.name in committees.officers:
             entry["officer"] = committees.officers[group.name]
         if group.name in committees.podlings:
             entry["podling"] = committees.podlings[group.name]
@@ -293,9 +303,15 @@ def projects_file(projects: Iterable[Group], committees: Committees) -> dict[str
     return {"lastTimestamp": last, "project_count": len(entries), "roster_counts": counts, "projects": entries}
 
 
+_COUNTS: Final = re.compile(r'\{\n *"members": (\d+),\n *"owners": (\d+)\n *\}')
+"""A project's `roster_counts`, which Whimsy writes on one line (`Counts#to_json` in `public_ldap_projects.rb`)."""
+
+
 def as_published(content: Mapping[str, Any]) -> bytes:
-    """`content` as Whimsy writes a file: JSON indented by two, letters outside ASCII as themselves, and a newline."""
-    return (json.dumps(content, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    """`content` as Whimsy writes a file, byte for byte: JSON indented by two, letters outside ASCII as themselves,
+    a project's counts on one line, and a newline."""
+    written = json.dumps(content, indent=2, ensure_ascii=False)
+    return (_COUNTS.sub(r'{"members":\1,"owners":\2}', written) + "\n").encode("utf-8")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -305,8 +321,43 @@ class Published:
     content: bytes
     changed_at: datetime.datetime
 
+    @property
+    def etag(self) -> str:
+        return hashlib.sha256(self.content).hexdigest()
+
 
 _PUBLISHED: Final[dict[str, Published]] = {}
+
+_BUILDING: Final = LoopLock()
+"""One build at a time: a build that waited on BAT would otherwise put back what a later one replaced."""
+
+
+def _kept() -> pathlib.Path:
+    return config.get().state_dir_path / "public"
+
+
+def load() -> None:
+    """Read back the files the last builds kept, each with when it was written, as the app starts. A file not kept
+    stays unbuilt."""
+    for name in FILES:
+        path = _kept() / name
+        try:
+            content = path.read_bytes()
+            at = datetime.datetime.fromtimestamp(path.stat().st_mtime, datetime.UTC)
+        except FileNotFoundError:
+            continue
+        _PUBLISHED.setdefault(name, Published(content, at))
+
+
+def _keep(name: str, content: bytes, at: datetime.datetime) -> None:
+    """`content` written over the kept file `name` whole, never half, with `at` as its time."""
+    _kept().mkdir(parents=True, exist_ok=True)
+    path = _kept() / name
+    partial = path.with_suffix(".partial")
+    partial.write_bytes(content)
+    stamp = at.timestamp()
+    os.utime(partial, (stamp, stamp))
+    partial.replace(path)
 
 
 def served(name: str) -> Published | None:
@@ -319,6 +370,10 @@ def _publish(name: str, content: Mapping[str, Any], at: datetime.datetime) -> No
     held = _PUBLISHED.get(name)
     if held is None or held.content != written:
         _PUBLISHED[name] = Published(written, at)
+        try:
+            _keep(name, written, at)
+        except OSError as ex:
+            _LOGGER.error("public files: %s could not be kept, a restart serves it unbuilt: %s", name, ex)
 
 
 async def _names() -> Mapping[str, str] | None:
@@ -338,26 +393,39 @@ async def _committees() -> Committees | None:
         return None
 
 
+def _found(name: str, entries: Sequence[object]) -> bool:
+    """Whether a reading found anything for `name`: one that found nothing leaves the file as it was, as Whimsy's
+    generators do ("No results retrieved, output not created") - but for the groups file, which has no such guard."""
+    if entries or name == GROUPS:
+        return True
+    _LOGGER.error("public files: LDAP answered nothing for %s, which is left as it was", name)
+    return False
+
+
 async def build() -> None:
-    """Read LDAP and build the five files again; a file that holds what it held keeps when it changed. Where LDAP
-    cannot be read, every file is left as it was; where BAT or the roster cannot, the file it feeds."""
+    """Read LDAP and build the five files again, one build at a time; a file that holds what it held keeps when it
+    changed. Where LDAP cannot be read, every file is left as it was; where BAT or the roster cannot, or the reading
+    finds nothing for it, the file it feeds."""
     if not config.get().is_ldap_configured():
         return
-    at = datetime.datetime.now(datetime.UTC)
-    try:
-        found = await read()
-    except (bonsai.LDAPError, OSError) as ex:
-        _LOGGER.error("public files: LDAP could not be read, every file is left as it was: %s", ex)
-        return
-    _publish(GROUPS, groups_file(found.groups), at)
-    _publish(SERVICES, services_file(found.services), at)
-    _publish(AUTH, auth_file(found.auth), at)
-    if (names := await _names()) is not None:
-        _publish(PEOPLE, people_file(found.accounts, names), at)
-    if (committees := await _committees()) is not None:
-        _publish(PROJECTS, projects_file(found.projects, committees), at)
+    async with _BUILDING:
+        at = datetime.datetime.now(datetime.UTC)
+        try:
+            found = await read()
+        except (bonsai.LDAPError, OSError) as ex:
+            _LOGGER.error("public files: LDAP could not be read, every file is left as it was: %s", ex)
+            return
+        _publish(GROUPS, groups_file(found.groups), at)
+        if _found(SERVICES, found.services):
+            _publish(SERVICES, services_file(found.services), at)
+        if _found(AUTH, found.auth):
+            _publish(AUTH, auth_file(found.auth), at)
+        if _found(PEOPLE, found.accounts) and (names := await _names()) is not None:
+            _publish(PEOPLE, people_file(found.accounts, names), at)
+        if _found(PROJECTS, found.projects) and (committees := await _committees()) is not None:
+            _publish(PROJECTS, projects_file(found.projects, committees), at)
 
 
 def forget() -> None:
-    """Drop every file built, as a restart would. For tests."""
+    """Drop every file built from memory, as a restart would before `load`. For tests."""
     _PUBLISHED.clear()

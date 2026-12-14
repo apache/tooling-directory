@@ -36,6 +36,7 @@ def _serve(name: str):
         else:
             response = quart.Response(held.content, content_type="application/json")
             response.last_modified = held.changed_at
+            response.set_etag(held.etag)
             response.cache_control.public = True
             response.cache_control.max_age = CACHED_FOR
             response = await response.make_conditional(quart.request)
