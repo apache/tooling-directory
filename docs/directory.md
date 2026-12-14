@@ -222,8 +222,8 @@ order, every list sorted, JSON indented by two with letters outside ASCII as the
 level deep, as Whimsy reads it: `ou=people`, `ou=groups` (the unix groups, by `memberUid`), `ou=project`,
 `ou=services` and `ou=auth` (by `member`, or `memberUid` where a group has no `member`). Beside LDAP:
 
-- **people**: the name is the public name iclas.txt gives, which BAT answers the directory alone
-  (`GET /api/people/public-names`), else LDAP's `cn`; the creation date is the directory's correction where it has
+- **people**: the name is the public name iclas.txt gives, which Secretary records answers the directory alone
+  (`GET /api/public-names`, at `secretary_records.url`; without it the people file is not built), else LDAP's `cn`; the creation date is the directory's correction where it has
   one, else LDAP's stamp as written. An account that may not log in (its `loginShell`, as Whimsy's
   `Person#banned?` reads it) is `noLogin`, without its urls and key fingerprints. `apldaptest` is left out.
 - **projects**: `pmc` for a PMC's group, `officer` with the chair for a group named after a board or a President's

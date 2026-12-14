@@ -27,9 +27,11 @@ from typing import Any
 
 import pytest
 
+from app import config
 from app.directory import people, public
 from tests.fakes.cases import ldap_at
 from tests.fakes.ldap import PROJECTS, SERVICES, person_dn
+from tests.fakes.serving import SecretaryRecordsFake
 
 GROUPS = "ou=groups,dc=apache,dc=org"
 AUTH = "ou=auth,ou=groups,dc=apache,dc=org"
@@ -57,7 +59,7 @@ ACCOUNTS: dict[str, dict[str, list[str]]] = {
 shell at all - and the test account Whimsy leaves out."""
 
 NAMES = {"amy": "Amy Public"}
-"""What BAT gives as iclas.txt's public names: amy's differs from her cn, and nobody else has one."""
+"""What Secretary records gives as iclas.txt's public names: amy's differs from her cn, and nobody else has one."""
 
 
 def _group(base: str, cn: str, modified: str, **people_in: list[str]) -> tuple[str, dict[str, list[str]]]:
@@ -112,14 +114,22 @@ def forgotten():
 
 
 @pytest.fixture
-def world(running_app, monkeypatch, bat, roster_fake):
-    """LDAP holding `ACCOUNTS` and `ENTRIES`, amy's date corrected, BAT giving `NAMES`, and the roster `BODIES` and
-    `PODLINGS`."""
+async def secretary_records(running_app, monkeypatch):
+    """Secretary records on loopback, where the app asks it."""
+    async with SecretaryRecordsFake() as fake:
+        monkeypatch.setattr(config.get(), "secretary_records", config.ServiceConfig(url=fake.url))
+        yield fake
+
+
+@pytest.fixture
+def world(running_app, monkeypatch, secretary_records, roster_fake):
+    """LDAP holding `ACCOUNTS` and `ENTRIES`, amy's date corrected, Secretary records giving `NAMES`, and the roster
+    `BODIES` and `PODLINGS`."""
     server = ldap_at(monkeypatch, ACCOUNTS)
     for dn, attributes in ENTRIES.items():
         server.put(dn, objectClass=["groupOfNames"], **attributes)
     monkeypatch.setattr(people._CACHE, "corrections", {"amy": _Corrected("20030418104123Z")})
-    bat.public_names = dict(NAMES)
+    secretary_records.public_names = dict(NAMES)
     roster_fake.lists(*BODIES)
     roster_fake.podlings = list(PODLINGS)
     reading = public.read
@@ -276,10 +286,10 @@ async def test_a_file_is_written_as_whimsy_writes_it(world) -> None:
     assert '\n    "arbustum": {"members":3,"owners":2},\n' in projects.content.decode("utf-8")
 
 
-async def test_without_bats_names_the_people_file_is_left_as_it_was(world, bat) -> None:
+async def test_without_the_names_the_people_file_is_left_as_it_was(world, secretary_records) -> None:
     await public.build()
     before = public.served(public.PEOPLE)
-    bat.public_names = None
+    secretary_records.unavailable()
     world.put(person_dn("new"), objectClass=["person"], uid=["new"], cn=["New"], createTimestamp=["20261201000000Z"])
 
     await public.build()
@@ -372,13 +382,29 @@ async def test_when_ldap_cannot_be_read_every_file_is_left_as_it_was(world, monk
     assert {name: public.served(name) for name in public.FILES} == before
 
 
-async def test_names_bat_does_not_write_as_its_route_does_leave_the_people_file_unbuilt(world, bat) -> None:
-    bat.public_names = {"amy": ["Amy", "Public"]}  # type: ignore[dict-item]
+async def test_names_not_as_the_route_writes_them_leave_the_people_file_unbuilt(world, secretary_records) -> None:
+    secretary_records.answer(None, 200, {"public_names": {"amy": ["Amy", "Public"]}})
 
     await public.build()
 
     assert public.served(public.PEOPLE) is None
     assert public.served(public.GROUPS) is not None
+
+
+async def test_without_secretary_records_configured_the_people_file_is_not_built(world, monkeypatch) -> None:
+    monkeypatch.setattr(config.get(), "secretary_records", None)
+
+    await public.build()
+
+    assert public.served(public.PEOPLE) is None
+    assert {name for name in public.FILES if public.served(name) is not None} == set(public.FILES) - {public.PEOPLE}
+
+
+async def test_the_names_are_asked_with_the_directorys_jwt(world, secretary_records) -> None:
+    await public.build()
+
+    assert secretary_records.reached == ["public-names"]
+    assert all(presented is not None and presented.startswith("Bearer ") for presented in secretary_records.presented)
 
 
 async def test_a_reading_that_finds_nobody_leaves_the_people_file_as_it_was(world) -> None:
@@ -395,7 +421,7 @@ async def test_a_reading_that_finds_nobody_leaves_the_people_file_as_it_was(worl
 async def test_one_build_at_a_time_so_an_older_one_never_puts_back_what_a_newer_one_replaced(
     world, monkeypatch
 ) -> None:
-    from app.agenda import client as agenda
+    from app.secretary_records import client as names_client
 
     answering = asyncio.Event()
     asked = 0
@@ -407,7 +433,7 @@ async def test_one_build_at_a_time_so_an_older_one_never_puts_back_what_a_newer_
             await answering.wait()
         return dict(NAMES)
 
-    monkeypatch.setattr(agenda, "public_names", slow_then_quick)
+    monkeypatch.setattr(names_client, "public_names", slow_then_quick)
     older = asyncio.create_task(public.build())
     await asyncio.sleep(0)
     world.put(person_dn("new"), objectClass=["person"], uid=["new"], cn=["New"], createTimestamp=["20261201000000Z"])

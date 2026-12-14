@@ -67,9 +67,9 @@ async def _served(app: web.Application) -> AsyncIterator[str]:
 
 class BatCore:
     """BAT core, as the directory checks its JWTs: its keys, published on loopback where the directory reads them
-    (`agenda.url`), and a JWT it signs for each request a test makes as BAT core (`bearer`). And the two routes the
-    directory asks it (`app.agenda.client`): a person's standing, from `standings`, and every account's public name,
-    from `public_names`. Started and closed as a context manager."""
+    (`agenda.url`), and a JWT it signs for each request a test makes as BAT core (`bearer`). And the one route the
+    directory asks it, a person's standing (`app.agenda.client`), from `standings`. Started and closed as a context
+    manager."""
 
     def __init__(self, keys: pathlib.Path) -> None:
         self.url = ""
@@ -79,8 +79,6 @@ class BatCore:
         """Where members.txt lists each uid; a uid not here is listed nowhere."""
         self.members_txt = True
         """Whether BAT holds members.txt: without it, the standing route answers 503."""
-        self.public_names: dict[str, str] | None = {}
-        """The public name iclas.txt gives each uid; None where BAT cannot read iclas.txt, and the route answers 503."""
         self.presented: list[str | None] = []
         """Each standing request's `Authorization`, or None for one with none: the fake checks none."""
 
@@ -98,15 +96,9 @@ class BatCore:
                 return plain_answer(ServiceUnavailable("BAT holds no members.txt"))
             return json_answer(200, {"standing": self.standings.get(request.match_info["uid"])})
 
-        async def public_names(_request: web.Request) -> web.Response:
-            if self.public_names is None:
-                return plain_answer(ServiceUnavailable("BAT cannot read iclas.txt and members.txt"))
-            return json_answer(200, {"public_names": self.public_names})
-
         app = web.Application()
         app.router.add_get(tokens.JWKS_PATH, keys)
         app.router.add_get("/api/people/{uid}/standing", standing)
-        app.router.add_get("/api/people/public-names", public_names)
         self.url = await self._stack.enter_async_context(_served(app))
         return self
 
@@ -214,3 +206,23 @@ class Fake:
         """Answer `route`, or every route, with `status` and `body` as JSON: a shape the route would not
         write, for a client's test of what it makes of one."""
         self._instead[route] = lambda _route: json_answer(status, body)
+
+
+class SecretaryRecordsFake(Fake):
+    """Secretary records on loopback, where the app asks it (`secretary_records.url`): every account's public name, from
+    `public_names` (`app.secretary_records.client`)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.public_names: dict[str, str] = {}
+        """The public name iclas.txt gives each uid."""
+
+    def routes(self) -> list[web.RouteDef]:
+        return [web.get("/api/public-names", self._public_names, name="public-names")]
+
+    def unavailable_answer(self, route: str) -> web.Response:
+        del route  # it has one
+        return plain_answer(ServiceUnavailable("iclas.txt cannot be read: FileNotFoundError"))
+
+    async def _public_names(self, _request: web.Request) -> web.Response:
+        return json_answer(200, {"public_names": self.public_names})

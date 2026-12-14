@@ -176,6 +176,9 @@ class AppConfig(pydantic.BaseModel):
     roster: RosterConfig
     """Where the roster answers: the directory reads its change log, its record and its bodies there
     (`app.roster.client`), and checks the JWTs it signs against its keys."""
+    secretary_records: ServiceConfig | None = None
+    """Where Secretary records answers: the directory reads every account's public name there, for the public people
+    file (`app.secretary_records.client`). None, and that file is not built."""
 
     def is_smtp_configured(self) -> bool:
         return self.smtp is not None
@@ -207,9 +210,12 @@ class AppConfig(pydantic.BaseModel):
         return [self.identity]
 
     def service_url(self, section: str) -> str | None:
-        """Where BAT core (`agenda`) or the roster answer; None for any other service, which the directory does not
-        ask."""
-        return {"agenda": self.agenda.url, "roster": self.roster.url}.get(section)
+        """Where BAT core (`agenda`), the roster or Secretary records answer; None for any other service, which the
+        directory does not ask."""
+        urls = {"agenda": self.agenda.url, "roster": self.roster.url}
+        if self.secretary_records is not None:
+            urls["secretary_records"] = self.secretary_records.url
+        return urls.get(section)
 
     @property
     def state_dir_path(self) -> pathlib.Path:

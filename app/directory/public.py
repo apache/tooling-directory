@@ -21,11 +21,11 @@
 follows. people.apache.org, home.apache.org and others read the files, and httpd on whimsy.apache.org sends each
 URL here once the comparison with Whimsy's file holds.
 
-The files are built from one reading of LDAP every quarter of an hour (`build`), with the public names BAT gives
-(`app.agenda.client.public_names`), the corrected creation dates (`people.stamp_of`) and the roster's bodies and
-podlings. A source that cannot be read, or a reading that finds nothing, leaves the files it feeds as the last build
-made them. Each file built is kept in the state directory too, and read back as the app starts (`load`), so that a
-restart serves the last file rather than none. Nothing here is personal data: Whimsy publishes all of it.
+The files are built from one reading of LDAP every quarter of an hour (`build`), with the public names Secretary records
+gives (`app.secretary_records.client.public_names`), the corrected creation dates (`people.stamp_of`) and the roster's
+bodies and podlings. A source that cannot be read, or a reading that finds nothing, leaves the files it feeds as the
+last build made them. Each file built is kept in the state directory too, and read back as the app starts (`load`), so
+that a restart serves the last file rather than none. Nothing here is personal data: Whimsy publishes all of it.
 """
 
 from __future__ import annotations
@@ -43,11 +43,11 @@ import bonsai
 from asfauthz.quart.service_http import RefusedError, UnavailableError
 
 from app import config
-from app.agenda import client as agenda
 from app.directory import ldap, people
 from app.loop_lock import LoopLock
 from app.roster import client as roster
 from app.roster.record import Kind
+from app.secretary_records import client as secretary_records
 
 if TYPE_CHECKING:
     import pathlib
@@ -189,8 +189,8 @@ async def read() -> Reading:
 
 def people_file(accounts: Iterable[Account], names: Mapping[str, str]) -> dict[str, Any]:
     """`public_ldap_people.json` (`public_ldap_people.rb`): each account by uid, in uid order, with its public name -
-    iclas.txt's (`names`), else LDAP's `cn` - and when it was made; `noLogin` for one that may not log in, and
-    otherwise its personal urls and key fingerprints, sorted, where it has any."""
+    iclas.txt's (`names`, from Secretary records), else LDAP's `cn` - and when it was made; `noLogin` for one that may
+    not log in, and otherwise its personal urls and key fingerprints, sorted, where it has any."""
     published: dict[str, Any] = {}
     last_created = ""
     for account in sorted(accounts, key=lambda account: account.uid):
@@ -329,7 +329,8 @@ class Published:
 _PUBLISHED: Final[dict[str, Published]] = {}
 
 _BUILDING: Final = LoopLock()
-"""One build at a time: a build that waited on BAT would otherwise put back what a later one replaced."""
+"""One build at a time: a build that waited on Secretary records would otherwise put back what a later one
+replaced."""
 
 
 def _kept() -> pathlib.Path:
@@ -378,9 +379,9 @@ def _publish(name: str, content: Mapping[str, Any], at: datetime.datetime) -> No
 
 async def _names() -> Mapping[str, str] | None:
     try:
-        return await agenda.public_names()
+        return await secretary_records.public_names()
     except (RefusedError, UnavailableError) as ex:
-        _LOGGER.warning("public files: BAT gave no public names, %s is left as it was: %s", PEOPLE, ex)
+        _LOGGER.warning("public files: Secretary records gave no public names, %s is left as it was: %s", PEOPLE, ex)
         return None
 
 
@@ -404,8 +405,8 @@ def _found(name: str, entries: Sequence[object]) -> bool:
 
 async def build() -> None:
     """Read LDAP and build the five files again, one build at a time; a file that holds what it held keeps when it
-    changed. Where LDAP cannot be read, every file is left as it was; where BAT or the roster cannot, or the reading
-    finds nothing for it, the file it feeds."""
+    changed. Where LDAP cannot be read, every file is left as it was; where Secretary records or the roster cannot, or
+    the reading finds nothing for it, the file it feeds."""
     if not config.get().is_ldap_configured():
         return
     async with _BUILDING:
