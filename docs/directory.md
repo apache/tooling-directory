@@ -242,6 +242,28 @@ roster cannot, the file it feeds; and where a reading finds nothing for a file -
 generators guard them - that file. Each file built is kept in the state directory (`public/`) and read back as the
 app starts, so a restart serves the last file; a file never built answers 503, never an empty file.
 
+### The comparison with Whimsy
+
+Before httpd on whimsy.apache.org sends a file's URL here, the file has to agree with Whimsy's copy for two weeks
+(apache/tooling-directory#50). With `whimsy.url` set, the directory compares each file with
+`<whimsy.url>/public/<file>` after each build (`app/directory/comparison.py`), as parsed JSON, key by key; a list is
+compared whole. Without it, nothing is compared.
+
+A difference counts once it has lasted 75 minutes (`comparison.LASTING`): Whimsy builds the projects and services
+files once an hour, so a change shows in one copy before the other. A file agrees from the first comparison with no
+lasting difference, and stops agreeing when one lasts. A file the directory has not built, or whose copy Whimsy does
+not give, is recorded as not compared and keeps what was found before.
+
+What is kept, in `publiccomparison`, is where the two differ - a path such as `people/<uid>/name`, with when it was
+first seen - and never what either holds: a value can be a person's name. The admin page **Comparison with Whimsy**
+(`/admin/public-comparison`) lists each file's lasting differences, the first 200, and `/public-files` says for each
+file whether it agrees and since when.
+
+Every field is compared, on every deployment. On agenda-dev the names come from test data in Secretary records and
+the committees and podlings from BAT's test files, so the people file's names and the projects file's `pmc`,
+`officer` and `podling` differ there by design; the rest of the files comes from the Foundation's LDAP and is
+compared as in production.
+
 ## How it runs
 
 One process, `hypercorn 'app.webapp:create_app()'`, with BAT core and the roster in processes of their own. Its

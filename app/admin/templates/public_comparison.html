@@ -1,0 +1,68 @@
+{% extends "layouts/base.html" %}
+
+{# The public files against Whimsy's copies (app/admin/routes.py, app/directory/comparison.py): per file, when it was
+   last compared, since when it agrees, and where it differs - a path, never a value: a value can be a person's name.
+   A difference counts once it has lasted; one seen more recently is counted apart. #}
+
+{% block title %}
+  Comparison with Whimsy
+{% endblock title %}
+
+{% block page_title %}
+  Comparison with Whimsy
+{% endblock page_title %}
+
+{% block content %}
+  {% if not whimsy %}
+    <div class="bat-empty" data-testid="comparison-off">
+      <b>Nothing is compared</b>
+      No <code>whimsy.url</code> is configured, so the public files are not compared with Whimsy's.
+    </div>
+  {% else %}
+    <p class="bat-roster-hint mb-3">
+      Each file is compared with <span class="font-monospace">{{ whimsy.url }}/public/</span> after each build. A
+      difference counts once it has lasted {{ lasting_for }} minutes: Whimsy builds some files once an hour.
+    </p>
+    {% for file in files %}
+      <section class="card mb-3"
+               data-testid="comparison-{{ file.name }}"
+               aria-labelledby="comparison-{{ loop.index }}">
+        <div class="card-header">
+          <h2 id="comparison-{{ loop.index }}" class="font-monospace">{{ file.name }}</h2>
+        </div>
+        <div class="card-body">
+          {% if not file.row %}
+            <p class="mb-0 text-muted">Not compared yet.</p>
+          {% else %}
+            <dl class="mb-0">
+              <dt class="bat-office">Last compared</dt>
+              <dd>
+                {{ when(file.row.checked_at) if file.row.checked_at else "never" }}
+                {% if file.row.failed %}<span class="text-muted">: {{ file.row.failed }}</span>{% endif %}
+              </dd>
+              <dt class="bat-office">Agrees</dt>
+              <dd data-testid="comparison-agrees">
+                {% if file.row.agrees_since %}
+                  Since {{ when(file.row.agrees_since) }}
+                {% else %}
+                  No: {{ file.lasting_count }} lasting difference{{ "s" if file.lasting_count != 1 }}
+                {% endif %}
+                {% if file.recent_count %}
+                  <span class="text-muted">({{ file.recent_count }} more seen recently)</span>
+                {% endif %}
+              </dd>
+            </dl>
+            {% if file.lasting %}
+              <ul class="bat-ldap-groups mb-0 mt-2" data-testid="comparison-paths">
+                {% for path in file.lasting %}<li class="bat-ldap-cn">{{ path }}</li>{% endfor %}
+              </ul>
+              {% if file.lasting_count > shown %}
+                <p class="bat-roster-hint mb-0">And {{ file.lasting_count - shown }} more.</p>
+              {% endif %}
+            {% endif %}
+          {% endif %}
+        </div>
+      </section>
+    {% endfor %}
+  {% endif %}
+{% endblock content %}

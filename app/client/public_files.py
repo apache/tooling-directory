@@ -22,14 +22,19 @@ from __future__ import annotations
 
 import dataclasses
 import datetime
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 import quart
 
 from app import access, config
-from app.directory import public
+from app.directory import comparison, public
+from app.directory import service as directory_service
+from app.when import when
 
 from . import CLIENT
+
+if TYPE_CHECKING:
+    from app.directory.tables import PublicComparison
 
 LISTS: Final[dict[str, str]] = {
     public.AUTH: "The auth groups under ou=auth",
@@ -50,6 +55,8 @@ class Row:
     built_at: datetime.datetime | None
     """When a build last made the file, changed or not; None where none has since the app started."""
     size: int | None
+    compared: str | None
+    """What the comparison with Whimsy last found (`app.directory.comparison`); None where nothing is compared."""
 
 
 def _size(octets: int) -> str:
@@ -60,15 +67,23 @@ def _size(octets: int) -> str:
     return f"{octets / 1_000_000:.1f} MB"
 
 
-def _when(at: datetime.datetime) -> str:
-    """A time as the design book writes one (chapter 07): absolute, with the zone - `Mon 14 Dec 2026, 20:16 UTC`."""
-    at = at.astimezone(datetime.UTC)
-    return f"{at:%a} {at.day} {at:%b %Y, %H:%M} UTC"
+def _compared(row: PublicComparison | None, now: datetime.datetime) -> str | None:
+    """What the comparison with Whimsy found of one file, in words; None where nothing is compared."""
+    if config.get().whimsy is None:
+        return None
+    if row is None or row.checked_at is None:
+        return "Not compared with Whimsy yet"
+    if row.agrees_since is not None:
+        return f"Agrees with Whimsy since {when(row.agrees_since)}"
+    count = len(comparison.lasting(row, now))
+    return f"Differs from Whimsy in {count} place{'s' if count != 1 else ''}"
 
 
 @CLIENT.route("/public-files")
 async def public_files() -> str:
     await access.user_or_abort()
+    now = datetime.datetime.now(datetime.UTC)
+    compared = await directory_service.get_public_comparisons() if config.get().whimsy is not None else {}
     rows = []
     for name, lists in LISTS.items():
         held = public.served(name)
@@ -79,8 +94,9 @@ async def public_files() -> str:
                 held.changed_at if held else None,
                 public.built(name),
                 len(held.content) if held else None,
+                _compared(compared.get(name), now),
             )
         )
     return await quart.render_template(
-        "public_files.html", rows=rows, size=_size, when=_when, origin=config.get().base.public_url.rstrip("/")
+        "public_files.html", rows=rows, size=_size, when=when, origin=config.get().base.public_url.rstrip("/")
     )
