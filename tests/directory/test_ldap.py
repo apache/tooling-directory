@@ -476,13 +476,17 @@ def west_of_utc() -> Iterator[None]:
 
 def test_the_day_an_account_was_created_is_the_day_in_utc_whatever_the_machines_zone(west_of_utc) -> None:
     """An account LDAP made at 02:00 UTC on 1 September was made on 1 September, wherever BAT runs."""
-    assert _account(uid="jane", createTimestamp="20260901020000Z").created() == datetime.date(2026, 9, 1)
-    assert _account(uid="jane", createTimestamp="20260901010000+0200").created() == datetime.date(2026, 8, 31)
+    assert ldap.day_of("20260901020000Z", "jane") == datetime.date(2026, 9, 1)
+    assert ldap.day_of("20260901010000+0200", "jane") == datetime.date(2026, 8, 31)
 
 
-def test_an_account_that_does_not_say_when_it_was_created_has_no_day() -> None:
+def test_an_account_says_when_it_was_created_as_ldap_writes_it() -> None:
+    assert _account(uid="jane", createTimestamp="20260901020000Z").created() == "20260901020000Z"
     assert _account(uid="jane").created() is None
-    assert _account(uid="jane", createTimestamp="last tuesday").created() is None
+
+
+def test_a_stamp_that_is_not_generalized_time_has_no_day() -> None:
+    assert ldap.day_of("last tuesday", "jane") is None
 
 
 @pytest.mark.parametrize(
@@ -503,7 +507,7 @@ def test_each_form_of_generalized_time_a_server_may_write_is_read(
 ) -> None:
     """RFC 4517 3.3.13: a fraction of the second after `.` or `,`, and `Z` or an offset in hours, with or
     without minutes."""
-    assert _account(uid="jane", createTimestamp=written).created() == day
+    assert ldap.day_of(written, "jane") == day
 
 
 @pytest.mark.parametrize(
@@ -518,7 +522,7 @@ def test_each_form_of_generalized_time_a_server_may_write_is_read(
     ],
 )
 def test_a_time_without_minutes_seconds_or_zone_is_no_day_rather_than_a_guess(written: str) -> None:
-    assert _account(uid="jane", createTimestamp=written).created() is None
+    assert ldap.day_of(written, "jane") is None
 
 
 class _Written:

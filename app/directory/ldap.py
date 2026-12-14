@@ -316,23 +316,25 @@ class People(Base):
         apache = f"{uid}@apache.org"
         return Person(uid=uid, name=name, mail=(apache,) if email in (None, apache) else (apache, email))
 
-    def created(self) -> datetime.date | None:
-        """The day LDAP created the account (`createTimestamp`), in UTC whatever the machine's zone; None where
-        the entry does not say, or says something that is not LDAP's generalized time."""
-        raw = self._get_value("createTimestamp")
-        if raw is None:
-            return None
-        found = _GENERALIZED_TIME.fullmatch(raw.strip())
-        try:
-            if found is None:
-                raise ValueError(raw)
-            offset = datetime.timedelta(hours=int(found["hours"] or 0), minutes=int(found["minutes"] or 0))
-            zone = datetime.timezone(-offset if found["sign"] == "-" else offset)
-            at = datetime.datetime.strptime(found["at"], "%Y%m%d%H%M%S").replace(tzinfo=zone)
-        except ValueError:
-            _LOGGER.warning("unreadable createTimestamp '%s' for LDAP user '%s'", raw, self._get_value("uid"))
-            return None
-        return at.astimezone(datetime.UTC).date()
+    def created(self) -> str | None:
+        """When LDAP created the account (`createTimestamp`), as LDAP writes it; None where the entry does not say."""
+        return self._get_value("createTimestamp")
+
+
+def day_of(stamp: str, uid: str) -> datetime.date | None:
+    """The day `stamp`, in LDAP's generalized time, falls on in UTC whatever the machine's zone; None for a stamp that
+    is not one, which is logged with the `uid` of the account it is for."""
+    found = _GENERALIZED_TIME.fullmatch(stamp.strip())
+    try:
+        if found is None:
+            raise ValueError(stamp)
+        offset = datetime.timedelta(hours=int(found["hours"] or 0), minutes=int(found["minutes"] or 0))
+        zone = datetime.timezone(-offset if found["sign"] == "-" else offset)
+        at = datetime.datetime.strptime(found["at"], "%Y%m%d%H%M%S").replace(tzinfo=zone)
+    except ValueError:
+        _LOGGER.warning("unreadable createTimestamp '%s' for LDAP user '%s'", stamp, uid)
+        return None
+    return at.astimezone(datetime.UTC).date()
 
 
 class PeopleGroup(Base):
@@ -423,8 +425,8 @@ class Service(PeopleGroup):
         return ["member", "dn"]
 
 
-async def retrieve_all_people() -> Sequence[tuple[Person, datetime.date | None]]:
-    """Every account in LDAP that has a uid, each with the day LDAP created it (`People.created`)."""
+async def retrieve_all_people() -> Sequence[tuple[Person, str | None]]:
+    """Every account in LDAP that has a uid, each with when LDAP created it (`People.created`)."""
 
     async with connect() as conn:
         entries = await People.find_many("uid=*", conn)

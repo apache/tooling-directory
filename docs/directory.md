@@ -129,8 +129,13 @@ of an account of that name. It answers
 the last reading that succeeded, with when it began and how many accounts LDAP gives no creation date; a
 period is covered only where its last day had ended, in UTC, before that reading began. Where LDAP is not
 configured, or dates no account at all, it answers None, not an empty answer that would say nobody arrived.
-It leaves out an account LDAP dates 2009-05-19, which is not when that account was made
-(apache/tooling-migration#40).
+
+LDAP dates most accounts made before May 2009 on 2009-05-19, the day they were moved, which is not when they were
+made. The directory answers a correction before LDAP's date where it has one: the table `accountcreated`, which
+migration 0003 filled once with the 1995 corrections Whimsy made in `override-dates.rb`
+(`app/db/migrations/data/0003_override_dates.txt`, source `whimsy:override-dates`). The app reads them as it starts,
+before it first reads LDAP. An account LDAP dates 2009-05-19 that has no correction is counted as undated
+(apache/tooling-migration#40). The admin data browser shows the table.
 
 ## The audit log
 
