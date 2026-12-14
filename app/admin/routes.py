@@ -112,6 +112,7 @@ def _listener(health: pubsub.ListenerHealth) -> dict[str, object]:
 BROWSABLE: Final[dict[str, tuple[str, ...]]] = {
     # not `detail`, which says why a change of the roster's failed, and can name the uid it was for
     "rostercursor": ("consumer", "applied_through", "stopped_at", "at"),
+    "accountcreated": ("uid", "stamp", "source", "note"),
 }
 """Each table an admin may browse, with the columns shown. Name no column holding personal data: a
 name, an address, anything from a document."""

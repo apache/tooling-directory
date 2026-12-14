@@ -82,3 +82,17 @@ class DirectoryAudit(DBBase, table=True):
         default_factory=lambda: datetime.datetime.now(datetime.UTC),
         sa_column=sqlalchemy.Column(UTCDateTime, nullable=False),
     )
+
+
+class AccountCreated(DBBase, table=True):
+    """When an account was made, where LDAP says it wrongly: before May 2009 it gives most accounts the day it
+    was moved, `people.NOT_WHEN_MADE`. A row here is answered before what LDAP says (apache/tooling-migration#40).
+    Public: Whimsy publishes every account's creation date."""
+
+    uid: str = sqlmodel.Field(primary_key=True)
+    stamp: str
+    """When the account was made, in LDAP's generalized time (`20060414170210Z`), as `createTimestamp` gives it."""
+    source: str
+    """Where the date comes from: `whimsy:override-dates` for the ones migration 0003 loaded."""
+    note: str | None = sqlmodel.Field(default=None)
+    """How it was found, where the source says: an svn revision whose log first names the account, say."""

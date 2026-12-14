@@ -37,11 +37,13 @@ import bonsai
 from asfauthz.quart.service_http import UnavailableError
 
 from app import config
-from app.directory import ldap
+from app.directory import ldap, service
 from app.loop_lock import LoopLock
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
+
+    from app.directory.tables import AccountCreated
 
 _LOGGER: Final[logging.Logger] = logging.getLogger(__name__)
 
@@ -73,13 +75,45 @@ class Changed:
     after: Person | None
 
 
+@dataclasses.dataclass(frozen=True)
+class Created:
+    """When an account was made, and who says so."""
+
+    stamp: str
+    """In LDAP's generalized time, as the source writes it: `20060414170210Z`."""
+    day: datetime.date
+    """The day `stamp` falls on, in UTC."""
+    source: str
+    """`ldap` for LDAP's `createTimestamp`; otherwise the source of the correction answered before it
+    (`AccountCreated.source`)."""
+
+    @property
+    def known(self) -> bool:
+        """Whether the day is when the account was made: not LDAP's `NOT_WHEN_MADE`, which it gives accounts that
+        were made earlier."""
+        return not (self.source == "ldap" and self.day == NOT_WHEN_MADE)
+
+
+def _created(uid: str, stamp: str | None, corrections: Mapping[str, AccountCreated]) -> Created | None:
+    """When the account `uid` was made: its correction where the directory has one, else what LDAP says (`stamp`);
+    None where neither gives a stamp that can be read."""
+    corrected = corrections.get(uid)
+    if corrected is not None and (day := ldap.day_of(corrected.stamp, uid)) is not None:
+        return Created(corrected.stamp, day, corrected.source)
+    if stamp is not None and (day := ldap.day_of(stamp, uid)) is not None:
+        return Created(stamp, day, "ldap")
+    return None
+
+
 @dataclasses.dataclass
 class _Cache:
     people: dict[str, Person] | None = None
     """Every account by uid, or None before the first read."""
-    created: dict[str, datetime.date] = dataclasses.field(default_factory=dict)
-    """The day LDAP created each account, by uid, for every account whose entry says. Read with `people`,
+    created: dict[str, Created] = dataclasses.field(default_factory=dict)
+    """When each account was made, by uid, for every account LDAP or a correction dates. Read with `people`,
     and kept beside it rather than in `Person`, which is what `GET /api/directory/people` serves."""
+    corrections: Mapping[str, AccountCreated] = dataclasses.field(default_factory=dict)
+    """The creation dates answered before LDAP's (`read_corrections`); none until they are read."""
     read_at: datetime.datetime | None = None
     """When the last reading of every account that succeeded began, in UTC; None before the first."""
 
@@ -182,8 +216,8 @@ def search(term: str) -> list[Person]:
 
 
 NOT_WHEN_MADE: Final = datetime.date(2009, 5, 19)
-"""A day LDAP gives as created to accounts that were not made on it (Whimsy corrects them in
-`override-dates.rb`)."""
+"""A day LDAP gives as created to accounts that were not made on it. The directory answers a correction before it
+(`AccountCreated`), and an account it has none for as undated."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -193,8 +227,9 @@ class AccountsCreated:
     days: Mapping[str, datetime.date]
     """Each account LDAP created in the period, by uid in uid order, with the day in UTC."""
     undated: int
-    """How many accounts LDAP gives no readable creation date, made whenever: none of them is in `days`, so a
-    caller says that many may be missing rather than that nobody else arrived."""
+    """How many accounts have no creation date the directory can give, made whenever - none from LDAP or a
+    correction, or `NOT_WHEN_MADE` uncorrected: none of them is in `days`, so a caller says that many may be
+    missing rather than that nobody else arrived."""
     as_of: datetime.datetime
     """When the reading began, in UTC. A reading that failed since leaves this one, and its age, in place."""
 
@@ -214,8 +249,8 @@ def accounts_created(since: datetime.date, until: datetime.date) -> AccountsCrea
     Raises `NotReadError` while LDAP is configured and not read yet, and `ValueError` where `since` is after
     `until`.
 
-    An account LDAP dates `NOT_WHEN_MADE` is left out, and not counted as undated; apache/tooling-migration#40
-    is to give those accounts their days."""
+    An account dated by a correction is answered on that day (`Created`); one LDAP dates `NOT_WHEN_MADE` with
+    no correction is undated."""
     if since > until:
         raise ValueError(f"a period from {since} to {until} ends before it starts")
     if not _configured():
@@ -224,13 +259,18 @@ def accounts_created(since: datetime.date, until: datetime.date) -> AccountsCrea
         raise NotReadError("the directory has not read LDAP yet")
     if not _CACHE.created:
         return None
+    dated = {uid: created.day for uid, created in _CACHE.created.items() if created.known}
     return AccountsCreated(
-        days={
-            uid: day for uid, day in sorted(_CACHE.created.items()) if since <= day <= until and day != NOT_WHEN_MADE
-        },
-        undated=len(_CACHE.people.keys() - _CACHE.created.keys()),
+        days={uid: day for uid, day in sorted(dated.items()) if since <= day <= until},
+        undated=len(_CACHE.people.keys() - dated.keys()),
         as_of=_CACHE.read_at,
     )
+
+
+async def read_corrections() -> None:
+    """Read the creation dates answered before LDAP's (`service.get_accounts_created`). Once, as the app starts
+    and before it first reads LDAP: only a migration changes them."""
+    _CACHE.corrections = await service.get_accounts_created()
 
 
 def _changes(before: Mapping[str, Person], after: Mapping[str, Person]) -> list[Changed]:
@@ -250,7 +290,8 @@ async def refresh() -> list[Changed]:
         accounts = await ldap.retrieve_all_people()
         read = {person.uid: person for person, _ in accounts}
         previous, _CACHE.people = _CACHE.people, read
-        _CACHE.created = {person.uid: day for person, day in accounts if day is not None}
+        dated = ((person.uid, _created(person.uid, stamp, _CACHE.corrections)) for person, stamp in accounts)
+        _CACHE.created = {uid: created for uid, created in dated if created is not None}
         _CACHE.read_at = started
     _LOGGER.info("directory: read %d people", len(read))
     return [] if previous is None else _changes(previous, read)
@@ -268,9 +309,11 @@ async def refresh_person(uid: str) -> Changed | None:
         async with ldap.connect() as conn:
             entry = await ldap.People.find_one(f"uid={ldap.escaped(uid)}", conn)
         after = entry.person() if entry is not None else None
-        created = entry.created() if entry is not None and after is not None else None
         # LDAP matches a uid whatever its case, and an event may name it in another case than it is kept under
         uid = after.uid if after is not None else next((held for held in people if held.lower() == uid.lower()), uid)
+        created = (
+            _created(uid, entry.created(), _CACHE.corrections) if entry is not None and after is not None else None
+        )
         # new mappings rather than changes to the ones a reader may be walking
         if _CACHE.created.get(uid) != created:
             _CACHE.created = _with(_CACHE.created, uid, created)
@@ -386,4 +429,5 @@ def forget() -> None:
     """Drop what was read, as a restart would. For tests."""
     _CACHE.people = None
     _CACHE.created = {}
+    _CACHE.corrections = {}
     _CACHE.read_at = None

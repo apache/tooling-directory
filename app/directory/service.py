@@ -16,7 +16,7 @@
 # under the License.
 
 """What the directory reads and writes in its own database (`app.db`): its place in the
-roster's changes, and its audit log of LDAP."""
+roster's changes, its audit log of LDAP, and the creation dates it answers before LDAP's."""
 
 from __future__ import annotations
 
@@ -27,10 +27,10 @@ import sqlmodel
 from sqlmodel import col
 
 from app import db as database
-from app.directory.tables import DirectoryAudit, RosterCursor
+from app.directory.tables import AccountCreated, DirectoryAudit, RosterCursor
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
     from sqlalchemy.engine import CursorResult
 
@@ -110,3 +110,10 @@ async def get_directory_audit(limit: int, *, unexpected: bool = False) -> Sequen
             statement = statement.where(col(DirectoryAudit.unexpected), col(DirectoryAudit.settled_how).is_(None))
         statement = statement.order_by(col(DirectoryAudit.id).desc()).limit(limit)
         return (await session.execute(statement)).scalars().all()
+
+
+async def get_accounts_created() -> Mapping[str, AccountCreated]:
+    """Every creation date the directory answers before LDAP's, by uid."""
+    async with database.session() as session:
+        rows = (await session.execute(sqlmodel.select(AccountCreated))).scalars().all()
+    return {row.uid: row for row in rows}
