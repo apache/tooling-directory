@@ -115,6 +115,9 @@ def setup(quart_app: QuartApp, app_config: AppConfig, test_environment: bool) ->
         # Read once the app serves, and not before: the roster and BAT core check the JWT of a request the directory
         # makes against the keys it serves, which it cannot serve while this hook holds the startup. Until LDAP is
         # read its routes answer 503 (`people.NotReadError`), and until the roles are, a check refuses.
-        quart_app.add_runner(read, name=f"READ:{quart_app.app_id}")
+        # A background task of Quart's, not a runner of asfquart's: at shutdown Quart waits for it, and cancels it and
+        # waits again, before the database closes (`after_serving`). A runner is cancelled after that, and not waited
+        # for: a reading cut off mid-write left its connection to a disposed engine, whose close then waited forever.
+        quart_app.add_background_task(read)
         for listener in _listeners(app_config):
             quart_app.add_runner(listener.start, name=f"PUBSUB_LISTEN:{listener.name}:{quart_app.app_id}")
