@@ -26,7 +26,7 @@ from asfauthz.quart.access import require_role
 from asfauthz.quart.api import API, callable_only_by
 from asfauthz.quart.service_http import UnavailableError
 from asfauthz.roles import Role
-from asfauthz.service_identity import AGENDA
+from asfauthz.service_identity import AGENDA, ROSTER
 
 from app.directory import people
 
@@ -47,10 +47,11 @@ async def directory_project_members(cn: str) -> tuple[Any, int]:
 
 
 @API.route("/directory/groups/<cn>/members", methods=["GET"])
-@callable_only_by(AGENDA)
+@callable_only_by(AGENDA, ROSTER)
 async def directory_service_group_members(cn: str) -> tuple[Any, int]:
     """The uids in one of the service groups BAT core seats its directors and admins from
-    (`people.ASKED_SERVICES`): `[uid]`. BAT core alone, by the JWT it signs: no reader is served these groups.
+    (`people.ASKED_SERVICES`): `[uid]`. BAT core, and the roster for its admins where it runs on its own
+    (apache/tooling-agenda#1282), each by the JWT it signs: no reader is served these groups.
     400 for any other group, 503 without LDAP, without the group, or while LDAP cannot be read."""
     try:
         members = await people.group_members(cn)
