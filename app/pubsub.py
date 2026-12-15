@@ -250,9 +250,9 @@ class PubSubListener:
         so the server replays what was published in between. That cursor lives inside the one
         call, so this loop restarting `listen` is the rare path and not the reconnect.
 
-        What it is for is whatever still escapes `listen`. asfquart's runner absorbs only
-        `CancelledError`, so a task that ended on anything else would leave the process serving
-        with nothing heard on these topics, and nothing to say so (#370).
+        What it is for is whatever still escapes `listen`. A task that ended on anything else would
+        leave the process serving with nothing heard on these topics: Quart logs the error of a
+        background task, once, and does not start it again (#370).
         """
         _LOGGER.info("Starting the %s pubsub listener with topics: %s", self.name, self.topics)
 

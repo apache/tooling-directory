@@ -20,12 +20,15 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
 import logging
 import shutil
 import time
 from typing import TYPE_CHECKING
 
+import pytest
+import quart.signals
 import quart.testing.app
 
 from app import db, directory, tasks
@@ -124,17 +127,57 @@ async def test_a_listener_is_stopped_before_the_database_closes(app, monkeypatch
     assert took < app.config["BACKGROUND_TASK_SHUTDOWN_TIMEOUT"]
 
 
-async def test_a_listener_that_fails_is_logged(app, monkeypatch, _migrated_db_template, caplog) -> None:
-    failed = asyncio.Event()
+async def test_a_listener_that_fails_is_logged_when_it_fails(app, monkeypatch, _migrated_db_template, caplog) -> None:
+    """Logged as it fails, while the app goes on serving - not held until the app stops, which may be weeks later."""
+    logged = asyncio.Event()
 
     async def fails() -> None:
-        failed.set()
         raise RuntimeError("the listener escaped its loop")
 
-    with caplog.at_level(logging.ERROR):
-        await _serve_until(app, monkeypatch, _migrated_db_template, _Listener("test", fails), failed)
-        await asyncio.sleep(0)
+    def heard(_sender: object, **_kwargs: object) -> None:
+        logged.set()
+
+    # the app is still serving when Quart reports it: _serve_until stops the app only once it has
+    with caplog.at_level(logging.ERROR), quart.signals.got_background_exception.connected_to(heard):
+        await _serve_until(app, monkeypatch, _migrated_db_template, _Listener("test", fails), logged)
 
     # by the app, as Quart logs a background task's error - not only by asyncio, when the task is collected
     reported = [record for record in caplog.records if record.name == app.logger.name and record.exc_info]
     assert [str(record.exc_info[1]) for record in reported] == ["the listener escaped its loop"]
+
+
+async def test_a_listener_cancelled_mid_change_does_not_read_the_roles_again() -> None:
+    """Stopping: the roles are read when the app starts again, and a call to the roster would only hold up the stop."""
+    read: list[str] = []
+    started = asyncio.Event()
+
+    async def heard() -> None:
+        started.set()
+        await asyncio.Event().wait()
+
+    async def read_again() -> None:
+        read.append("roles")
+
+    task = asyncio.ensure_future(tasks._then(heard, read_again)())
+    await started.wait()
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
+
+    assert read == []
+
+
+async def test_a_change_that_fails_still_reads_the_roles_again() -> None:
+    read: list[str] = []
+
+    async def heard() -> None:
+        raise RuntimeError("the roster cannot answer")
+
+    async def read_again() -> None:
+        read.append("roles")
+
+    with pytest.raises(RuntimeError):
+        await tasks._then(heard, read_again)()
+    await tasks._then(_nothing, read_again)()
+
+    assert read == ["roles", "roles"]
