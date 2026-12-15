@@ -96,7 +96,7 @@ itself.
 | `GET` | `/api/directory/people/<uid>/groups` | the account's project groups and, of the service groups, only `cn=board` and `cn=pmc-chairs`: `{uid, projects: [{cn, owner}], services: [cn]}`, each in cn order; 404 where there is no account | anyone signed in |
 | `GET` | `/api/directory/accounts-created?since=&until=` | the accounts LDAP created in the period, both days included, either bound left out for none: `{days: {uid: day}, undated, as_of}`, or null where the directory cannot say; 400 for a period that is not one | the Secretary and an admin, BAT core |
 | `GET` | `/api/directory/projects/<cn>/members` | the uids in a project group, `[uid]`; 404 where there is none, 503 without LDAP | the Secretary and an admin, BAT core |
-| `GET` | `/api/directory/groups/<cn>/members` | the uids in `cn=board`, `cn=infrastructure-root` or `cn=tooling`, `[uid]`; 400 for any other group, 503 without LDAP or the group | BAT core alone |
+| `GET` | `/api/directory/groups/<cn>/members` | the uids in `cn=board`, `cn=infrastructure-root` or `cn=tooling`, `[uid]`; 400 for any other group, 503 without LDAP or the group | BAT core; the roster on its own, for the admins' two |
 | `POST` | `/api/directory/refresh` | reads every account and group again now, and answers `null` once the reading is over; a reading that fails is logged and leaves the last | BAT core alone |
 
 The three routes of `/api/directory/people`, and the search, answer 503 until the directory has read LDAP. Without LDAP configured - tests, an instance in
@@ -108,8 +108,10 @@ where LDAP cannot be read just then. The search runs with BAT's own credentials,
 service groups the directory squares with the roster: the others - `cn=infrastructure-root`,
 `cn=tooling` and the rest - are not served to a reader by anything in BAT, and this does not start to.
 `GET /api/directory/groups/<cn>/members` answers the members of `cn=board`, `cn=infrastructure-root` and
-`cn=tooling` to BAT core alone, by the JWT it signs, which seats its directors and admins from them; a session
-is refused (`callable_only_by`), and any other group is 400 (`people.ASKED_SERVICES`).
+`cn=tooling` to BAT core, which seats its directors and admins from them, and `cn=infrastructure-root` and
+`cn=tooling` to the roster where it runs on its own, which reads its admins from them (apache/tooling-agenda#1282),
+each by the JWT it signs; the roster asking for `cn=board` is 403, a session is refused (`callable_only_by`), and any
+other group is 400 (`people.ASKED_SERVICES`).
 The roster's page of a person (`/roster/people/<uid>`) reads the name and the groups from here.
 
 The directory's own pages of people are open to anyone signed in, as Whimsy's committer search and person page
