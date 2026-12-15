@@ -55,20 +55,49 @@ async def _keys_of(ring: KeyRing) -> AsyncIterator[str]:
         await server.close()
 
 
-async def test_the_roster_s_jwt_is_let_in(running_app, monkeypatch, tmp_path: pathlib.Path) -> None:
-    """Past the guard: what the route answers then - 503 here, where there is no LDAP - is not a refusal."""
-    ring = KeyRing(tmp_path / "roster-keys", ROSTER)
-    async with _keys_of(ring) as url:
+async def _asked_as_the_roster(running_app, monkeypatch, tmp_path: pathlib.Path, path: str, *, forged: bool = False):
+    """`path` asked with a JWT that says the roster, its keys published at `roster.url` - and, `forged`, signed with
+    a key of somebody else's that says the roster too."""
+    published = KeyRing(tmp_path / "roster-keys", ROSTER)
+    signing = KeyRing(tmp_path / "forged-keys", ROSTER) if forged else published
+    async with _keys_of(published) as url:
         monkeypatch.setattr(config.get().roster, "url", url)
-        answer = await running_app.test_client().get(PATH, headers={"Authorization": f"Bearer {sign(ring, DIRECTORY)}"})
-
-    assert answer.status_code not in (401, 403), await answer.get_data(as_text=True)
+        return await running_app.test_client().get(path, headers={"Authorization": f"Bearer {sign(signing, DIRECTORY)}"})
 
 
-async def test_the_bat_core_s_jwt_is_let_in(running_app, bat) -> None:
-    answer = await running_app.test_client().get(PATH, headers={"Authorization": bat.bearer()})
+@pytest.mark.parametrize("group", ["infrastructure-root", "tooling"])
+async def test_the_roster_s_jwt_is_let_in_for_the_admins(running_app, monkeypatch, tmp_path, group: str) -> None:
+    """Past the guard to what the route answers: 503 here, where there is no LDAP."""
+    answer = await _asked_as_the_roster(running_app, monkeypatch, tmp_path, f"/api/directory/groups/{group}/members")
 
-    assert answer.status_code not in (401, 403), await answer.get_data(as_text=True)
+    assert answer.status_code == 503
+    assert "no LDAP is configured" in await answer.get_data(as_text=True)
+
+
+async def test_the_roster_is_refused_the_board(running_app, monkeypatch, tmp_path) -> None:
+    """It reads its admins alone: who sits on the board is BAT core's to ask."""
+    answer = await _asked_as_the_roster(running_app, monkeypatch, tmp_path, "/api/directory/groups/board/members")
+
+    assert answer.status_code == 403
+    assert "the roster reads its admins alone" in await answer.get_data(as_text=True)
+
+
+async def test_a_jwt_that_says_roster_and_is_not_signed_with_its_keys_is_refused(
+    running_app, monkeypatch, tmp_path
+) -> None:
+    """What is checked is the signature, against the keys at `roster.url`, not the name the token gives."""
+    answer = await _asked_as_the_roster(running_app, monkeypatch, tmp_path, PATH, forged=True)
+
+    assert answer.status_code == 401
+
+
+async def test_bat_core_s_jwt_is_let_in(running_app, bat) -> None:
+    answer = await running_app.test_client().get(
+        "/api/directory/groups/board/members", headers={"Authorization": bat.bearer()}
+    )
+
+    assert answer.status_code == 503
+    assert "no LDAP is configured" in await answer.get_data(as_text=True)
 
 
 @pytest.mark.parametrize("roles", ["admin", "secretary"])
