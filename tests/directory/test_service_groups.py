@@ -62,7 +62,9 @@ async def _asked_as_the_roster(running_app, monkeypatch, tmp_path: pathlib.Path,
     signing = KeyRing(tmp_path / "forged-keys", ROSTER) if forged else published
     async with _keys_of(published) as url:
         monkeypatch.setattr(config.get().roster, "url", url)
-        return await running_app.test_client().get(path, headers={"Authorization": f"Bearer {sign(signing, DIRECTORY)}"})
+        return await running_app.test_client().get(
+            path, headers={"Authorization": f"Bearer {sign(signing, DIRECTORY)}"}
+        )
 
 
 @pytest.mark.parametrize("group", ["infrastructure-root", "tooling"])
