@@ -279,7 +279,9 @@ requests as `svc:directory`, with keys it publishes at `/.well-known/jwks.json`.
 
 What it does besides answering a request is in `app/tasks.py`: the hourly catch-up on the roster's changes, the
 daily check, the roster's and LDAP's pubsub topics, and its first reading of LDAP and of the roles once it serves -
-not before, since the roster checks the directory's JWT against the keys the directory serves.
+not before, since the roster checks the directory's JWT against the keys the directory serves. The first reading and the pubsub
+listeners are Quart's background tasks: as the app stops, each is cancelled and waited for before the database closes,
+so that nothing writes to a database that is gone.
 
 The roles its routes check come from what it reads itself (`app/directory/roles.py`): ADMIN is a member of
 `cn=infrastructure-root` or `cn=tooling`, as BAT's admins are, and SECRETARY holds the Secretary's or the Assistant

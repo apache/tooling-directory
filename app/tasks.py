@@ -23,8 +23,9 @@ check and the public files every quarter of an hour, the two pubsub topics it he
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, cast
 
 import quart_tasks
 from asfauthz.quart import optional
@@ -61,13 +62,19 @@ async def catch_up_and_read_the_roles_again() -> None:
 def _then[**P](
     heard: Callable[P, Awaitable[None]], read_again: Callable[[], Awaitable[None]]
 ) -> Callable[P, Awaitable[None]]:
-    """`heard`, and then the roles it may have changed read again (`read_again`), whatever it met."""
+    """`heard`, and then the roles it may have changed read again (`read_again`), whatever it met - but where it was
+    cancelled: the app is stopping, and reads the roles when it starts again, so a call to the roster then would only
+    hold up the stop."""
 
     async def and_the_roles(*args: P.args, **kwargs: P.kwargs) -> None:
         try:
             await heard(*args, **kwargs)
-        finally:
+        except asyncio.CancelledError:
+            raise
+        except BaseException:
             await read_again()
+            raise
+        await read_again()
 
     return and_the_roles
 
@@ -107,6 +114,30 @@ def _listeners(app_config: AppConfig) -> list[pubsub.PubSubListener]:
     ]
 
 
+def _until_shutdown(quart_app: QuartApp, work: Callable[[], Awaitable[None]]) -> Callable[[], Awaitable[None]]:
+    """`work`, a task that runs until it is stopped, stopped once the app begins to shut down: cancelled and waited for
+    while Quart waits for its background tasks, and so before the database closes (`after_serving`). An error that ends
+    `work` first is raised, for Quart to log as it logs any background task's."""
+
+    async def until_shutdown() -> None:
+        working = asyncio.ensure_future(work())
+        # Quart types it by a protocol of `set` and `is_set`; what it makes is its `event_class`, `asyncio.Event`
+        shutdown = cast("asyncio.Event", quart_app.shutdown_event)
+        stopping = asyncio.ensure_future(shutdown.wait())
+        try:
+            await asyncio.wait({working, stopping}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            stopping.cancel()
+            if not working.done():
+                working.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await working
+        if not working.cancelled():
+            working.result()
+
+    return until_shutdown
+
+
 def setup(quart_app: QuartApp, app_config: AppConfig, test_environment: bool) -> None:
     """The tasks, unless under test, which runs each itself; and once the app serves, the first reading and the
     listeners."""
@@ -134,5 +165,7 @@ def setup(quart_app: QuartApp, app_config: AppConfig, test_environment: bool) ->
         # waits again, before the database closes (`after_serving`). A runner is cancelled after that, and not waited
         # for: a reading cut off mid-write left its connection to a disposed engine, whose close then waited forever.
         quart_app.add_background_task(read)
+        # The listeners too, until the app begins to shut down: one writing the roster's cursor when the database closed
+        # would leave its connection to a disposed engine, as the first reading did.
         for listener in _listeners(app_config):
-            quart_app.add_runner(listener.start, name=f"PUBSUB_LISTEN:{listener.name}:{quart_app.app_id}")
+            quart_app.add_background_task(_until_shutdown(quart_app, listener.start))
