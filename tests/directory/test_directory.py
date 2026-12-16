@@ -687,6 +687,24 @@ async def test_with_no_directory_configured_nothing_is_carried_out_or_passed(run
         assert (await directory_service.get_roster_cursor(directory.CONSUMER)).applied_through == 0
 
 
+# --- a reading on demand, which BAT core asks for before its reporting digest ----------------------
+
+
+async def test_a_reading_on_demand_answers_once_it_is_over(running_app, bat, monkeypatch) -> None:
+    """`POST /api/directory/refresh`, as BAT core asks it: the reading runs through `to_the_end`, in the request's app
+    context, and the answer is `null` once it is over."""
+    read: list[bool] = []
+
+    async def reread() -> None:
+        read.append(True)
+
+    monkeypatch.setattr(directory, "reread", reread)
+    response = await running_app.test_client().post("/api/directory/refresh", headers={"Authorization": bat.bearer()})
+
+    assert (response.status_code, await response.get_data(as_text=True)) == (200, "null")
+    assert read == [True]
+
+
 # --- what the directory says of itself to BAT core's server status page -------------------------
 
 
