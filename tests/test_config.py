@@ -76,3 +76,5 @@ def test_bat_is_linked_at_its_public_url_only_over_https():
     for refused in ("http://127.0.0.1:8080", "https://agenda.apache.org/users"):
         with pytest.raises(ValueError):
             config.AgendaConfig(url="http://127.0.0.1:8080", public_url=refused)
+    with pytest.raises(ValueError, match="not https: the directory's pages"):
+        config.AgendaConfig(url="http://127.0.0.1:8080", public_url="http://agenda.apache.org")

@@ -151,14 +151,9 @@ class AgendaConfig(ServiceConfig):
     @pydantic.field_validator("public_url")
     @classmethod
     def _an_https_origin(cls, url: str | None) -> str | None:
-        from asfauthz.quart.service_settings import origin  # see setup_app_config, on importing it here
+        from asfauthz.quart.service_settings import https_origin  # see setup_app_config, on importing it here
 
-        if url is None:
-            return None
-        checked = origin(url)
-        if not checked.startswith("https://"):
-            raise ValueError(f"{url!r} is not https: it is linked from the directory's pages, which are")
-        return checked
+        return None if url is None else https_origin(url, "the directory's pages, which are https,")
 
 
 class RosterConfig(ServiceConfig):
