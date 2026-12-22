@@ -37,6 +37,7 @@ import datetime
 import logging
 from typing import TYPE_CHECKING, Final
 
+from app import read_only
 from app.directory import audit, dns, ldap, service
 from app.loop_lock import LoopLock
 from app.roster import client as roster_client
@@ -199,6 +200,8 @@ def _put_back(group: ldap.PeopleGroup, row: DirectoryAudit) -> None:
 async def _write(row: DirectoryAudit, cn: str, kind: type[ldap.PeopleGroup]) -> bool:
     """The group put back, read and written under the audit's lock, so that no change seen in between is
     taken for the directory's own. False where LDAP already had it so, and nothing was written."""
+    # the backstop under the gate, as for `write.carry_out`: a request the switch caught while it waited
+    await read_only.refuse_to_write()
     async with ldap.connect() as conn, audit.LOCK:
         group = await kind.find_one(f"cn={ldap.escaped(cn)}", conn)
         if group is None:

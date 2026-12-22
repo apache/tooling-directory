@@ -29,6 +29,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Final
 
+from app import read_only
 from app.directory import audit, dns, ldap
 from app.roster import client as roster_client
 from app.roster.client import VACANT, Kind, What
@@ -207,6 +208,8 @@ async def carry_out(change: roster_client.Change) -> None:
     """Make the directory say what this change says. Raises on anything it could not write.
 
     A rename is the infrastructure rename's, done by hand with the rest of it."""
+    # the backstop under every write to LDAP, past the gates in front of it: a catch-up the switch caught half way
+    await read_only.refuse_to_write()
     kind, what = Kind(change.body_kind), What(change.change)
     # held from each group's reading to its logging: a change event read in between would be logged,
     # and then undone in the log by the write's `before` - a removal nobody made

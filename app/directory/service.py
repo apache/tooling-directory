@@ -27,7 +27,7 @@ import sqlmodel
 from sqlmodel import col
 
 from app import db as database
-from app.directory.tables import AccountCreated, DirectoryAudit, PublicComparison, RosterCursor
+from app.directory.tables import AccountCreated, DirectoryAudit, PublicComparison, RosterCursor, SystemBanner
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -130,3 +130,43 @@ async def save_public_comparison(row: PublicComparison) -> None:
     async with database.session() as session:
         await session.merge(row)
         await session.commit()
+
+
+async def get_system_banner() -> SystemBanner | None:
+    """The banner in force: the newest row, or None where no admin has set one."""
+    async with database.session() as session:
+        statement = sqlmodel.select(SystemBanner).order_by(col(SystemBanner.id).desc()).limit(1)
+        return (await session.execute(statement)).scalars().one_or_none()
+
+
+async def get_system_banner_history(limit: int = 20) -> list[SystemBanner]:
+    """The messages set before, newest first, each once - the newest row that said it - for an admin to use again.
+    An empty message is a clear, and nothing to use again."""
+    async with database.session() as session:
+        newest = (
+            sqlmodel.select(sqlmodel.func.max(SystemBanner.id))
+            .where(SystemBanner.message != "")
+            .group_by(col(SystemBanner.message))
+        )
+        statement = (
+            sqlmodel.select(SystemBanner)
+            .where(col(SystemBanner.id).in_(newest))
+            .order_by(col(SystemBanner.id).desc())
+            .limit(limit)
+        )
+        return list((await session.execute(statement)).scalars().all())
+
+
+async def get_system_banner_by_id(banner_id: int) -> SystemBanner | None:
+    async with database.session() as session:
+        return await session.get(SystemBanner, banner_id)
+
+
+async def set_system_banner(message: str, read_only: bool, set_by: str) -> SystemBanner:
+    """Put a banner in force, as a new row. An empty message with `read_only` off clears it."""
+    async with database.session() as session:
+        row = SystemBanner(message=message, read_only=read_only, set_by=set_by)
+        session.add(row)
+        await session.commit()
+        await session.refresh(row)
+        return row

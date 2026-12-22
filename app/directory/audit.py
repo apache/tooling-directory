@@ -39,7 +39,7 @@ import logging
 import re
 from typing import Any, Final
 
-from app import config
+from app import config, read_only
 from app.directory import ldap, people, service
 from app.directory.dns import PROJECTS, project_dns
 from app.directory.tables import DirectoryAudit
@@ -233,11 +233,32 @@ def _person_rows(changed: people.Changed, dn: str) -> list[DirectoryAudit]:
     return rows
 
 
+_HELD: list[DirectoryAudit] = []
+"""What a reading found while the directory was read-only, written by the first reading after it: the last reading of
+each group is kept in memory and moves on with each reading, so a change not written then would be logged by none."""
+
+
 async def _save(rows: list[DirectoryAudit]) -> None:
+    if await read_only.refusal() is not None:
+        _HELD.extend(rows)
+        if rows:
+            _LOGGER.info("read-only: %d changes in LDAP held until the directory is writable again", len(rows))
+        return
+    held = len(_HELD)
+    rows = [*_HELD, *rows]
+    if not rows:
+        return
     await service.save_directory_audit(rows)
+    # only once they are saved: a save that fails keeps them for the next reading
+    del _HELD[:held]
     for row in rows:
         if row.unexpected:
             _LOGGER.warning("directory: %s %s %s %s by %s", row.entry, row.attribute, row.change, row.value, row.by)
+
+
+async def flush() -> None:
+    """Write what was held while the directory was read-only, now rather than at the next reading."""
+    await _save([])
 
 
 async def observe(dn: str | None) -> bool:
