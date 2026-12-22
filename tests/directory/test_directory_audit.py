@@ -319,6 +319,26 @@ async def test_a_read_again_that_fails_is_logged_and_the_directory_goes_on(fake,
     assert "directory: could not read LDAP again" in caplog.text
 
 
+async def test_a_read_again_while_the_roster_does_not_answer_is_a_warning_without_a_traceback(
+    fake, monkeypatch, caplog
+) -> None:
+    """The roster restarts with the node: it is not a failure of the directory, and says when it is read again."""
+
+    async def unavailable() -> int:
+        raise roster_client.UnavailableError("503 Service Unavailable")
+
+    monkeypatch.setattr(audit, "reread", unavailable)
+
+    with caplog.at_level(logging.WARNING):
+        await directory.reread()
+
+    (record,) = caplog.records
+    assert record.levelno == logging.WARNING
+    assert record.exc_info is None
+    assert "the roster did not answer: 503 Service Unavailable" in record.getMessage()
+    assert "reads again after a gap in LDAP's events or at 03:45" in record.getMessage()
+
+
 async def test_the_directorys_own_write_is_logged_with_the_roster_change(fake, record) -> None:
     before = audit.Group(members=frozenset({"director"}))
     after = audit.Group(members=frozenset({"director", "seated"}))
