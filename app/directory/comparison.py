@@ -125,9 +125,13 @@ async def _whimsys(origin: str, name: str) -> Any:
     ):
         if answer.status != 200:
             raise ValueError(f"answered {answer.status}")
-        body = await answer.content.read(LARGEST + 1)
-    if len(body) > LARGEST:
-        raise ValueError(f"larger than {LARGEST} bytes")
+        # to its end, a chunk at a time: one `read(n)` answers what has arrived, which is a file's first few
+        # kilobytes, and parsing that fails on every file Whimsy serves
+        body = bytearray()
+        async for chunk in answer.content.iter_chunked(64 * 1024):
+            body += chunk
+            if len(body) > LARGEST:
+                raise ValueError(f"larger than {LARGEST} bytes")
     return json.loads(body)
 
 
