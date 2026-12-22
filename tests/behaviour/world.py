@@ -27,6 +27,8 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import datetime
+import importlib
+import importlib.util
 import os
 import pathlib
 import sys
@@ -50,6 +52,10 @@ SERVICE_KEY_SEED = bytes(range(32))
 """The seed of the directory's signing key. The ring makes a key at random where its directory holds none
 (`asfauthz.service_identity.keys`), and every recording starts from an empty state directory, so
 `/.well-known/jwks.json` would otherwise publish another key on every run."""
+
+VERSION = "v0.0.0.dev0-snapshot"
+COMMIT = "0000000"
+"""What the build says it is (`app.version`). Read from git, so it is another answer on every commit."""
 
 STATIC_ASSETS = pathlib.Path(__file__).resolve().parent / "static-assets"
 """A built bundle's stand-in: a manifest and the files it names, so that a page links the same names
@@ -254,6 +260,16 @@ def pin_the_service_key() -> None:
     path = directory / f"{NOW.strftime(keys._STAMP)}.pem"
     path.write_bytes(pem)
     path.chmod(0o600)
+
+
+def pin_the_build(monkeypatch: Any) -> None:
+    """The version and commit the footer states (`app.version`), which a page reads from the module as it renders.
+    Nothing to pin in an app that states none."""
+    if importlib.util.find_spec("app.version") is None:
+        return
+    version = importlib.import_module("app.version")
+    monkeypatch.setattr(version, "VERSION", VERSION)
+    monkeypatch.setattr(version, "COMMIT", COMMIT)
 
 
 def pin_the_assets(monkeypatch: Any) -> None:
