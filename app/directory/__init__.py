@@ -142,7 +142,7 @@ async def reread() -> None:
         # the roster is not up, as it is not while it restarts: nothing is wrong that its next answer does not mend
         _LOGGER.warning(
             "directory: LDAP was not read again, the roster did not answer: %s. The audit has the last reading, and "
-            "reads again after a gap in LDAP's events or at 03:45, whichever comes first",
+            "reads again after the next gap in LDAP's events or at 03:45, whichever comes first",
             error,
         )
         return

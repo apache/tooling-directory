@@ -266,10 +266,12 @@ async def reread() -> int:
     """Read every account and every group the directory writes again, and log what changed since the
     last reading: at startup, where it is where the log starts and nothing is logged; after a gap in
     LDAP's events; and once a day. Answers how many changes it logged."""
-    rows = [_person_rows(changed, f"uid={changed.uid},{PEOPLE}") for changed in await people.refresh()]
     async with LOCK:
+        # before the accounts: a roster that does not answer must leave them unread, or what changed in them is
+        # compared with this reading and never logged
         owned = await _search_owned()
-        rows += [_noted(dn, group, by, owned=True) for dn, (group, by) in owned.items()]
+    rows = [_person_rows(changed, f"uid={changed.uid},{PEOPLE}") for changed in await people.refresh()]
+    rows += [_noted(dn, group, by, owned=True) for dn, (group, by) in owned.items()]
     flat = [row for each in rows for row in each]
     await _save(flat)
     return len(flat)
