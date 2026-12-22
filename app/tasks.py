@@ -31,7 +31,7 @@ import quart_tasks
 from asfauthz.quart import optional
 from asfauthz.quart.service_http import RefusedError, UnavailableError
 
-from app import directory, pubsub
+from app import directory, pubsub, read_only
 from app.directory import comparison, people, public, roles
 
 if TYPE_CHECKING:
@@ -81,6 +81,7 @@ def _then[**P, R](
 
 
 @TASKS.cron("*/15 * * * *")
+@read_only.held
 async def build_the_public_files() -> None:
     """Every quarter of an hour: build the public files again (`public.build`), as Whimsy's crons do, and compare them
     with Whimsy's (`comparison.compare`)."""
@@ -150,8 +151,7 @@ def setup(quart_app: QuartApp, app_config: AppConfig, test_environment: bool) ->
         # after the first reading rather than beside it, which reads LDAP already; under test, as every task, when
         # the test runs it
         if not test_environment:
-            await public.build()
-            await comparison.compare()
+            await build_the_public_files()
 
     @quart_app.before_serving
     async def read_and_listen() -> None:

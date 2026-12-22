@@ -292,6 +292,24 @@ BAT gives it. Both are read at its start and every hour; the admins again after 
 and the Secretaries after each change of the roster. A part that cannot be read keeps what was read last. The roster's topic hears of a change only where BAT publishes to
 it (`pubsub.publish_url` on BAT's side): without that, a change reaches the directory at the hourly catch-up.
 
+## Read-only
+
+For the steps of the migration that move a write from one place to another (apache/tooling-migration#8), the
+directory can be made read-only without a deployment, in either of two ways (`app/read_only.py`, taken from BAT's,
+apache/tooling-agenda#1190):
+
+- An admin sets it on `/admin/banner`, with a reason, which the directory keeps in its database (`systembanner`).
+- An operator creates the file `read-only` in the state directory; its text is the reason. This works where the page
+  cannot be reached, or while the database itself is copied.
+
+While either is set, every page says so and why, and the status page says by which. A request that would change
+something - any method but GET, HEAD and OPTIONS - is refused with 503 and the reason, but for the switch itself
+(`/admin/banner`). The catch-up on the roster's changes waits at its place, and the public files are not built.
+LDAP is still read, and the audit holds what it finds in memory until it may write it: the last reading of each group
+moves on with each reading, so a change not written then would be logged by none. Under all of this, a write to LDAP
+raises (`write.carry_out`). Made writable on the page, the directory catches up at once; with the file removed, at
+the next hour or the next announcement.
+
 ## Its database
 
 `directory.db` in the state directory (`db.sqlite_db_file`): its place in the roster's changes (`rostercursor`) and

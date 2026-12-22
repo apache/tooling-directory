@@ -1,0 +1,15 @@
+{# The banner an admin set on /admin/banner, or the reason the directory is read-only (app/read_only.py), on every
+   page. A notice takes the colour of information; read-only takes the amber of waiting, which is what it is: nothing
+   is wrong, and nothing can be changed until an admin says so. #}
+{% if site_banner and site_banner.message %}
+  <div id="site-banner"
+       class="alert {{ 'alert-warning' if site_banner.read_only else 'alert-info' }} d-flex align-items-baseline gap-2 mt-2 mb-2 py-2"
+       role="status">
+    <i class="bi {{ 'bi-lock-fill' if site_banner.read_only else 'bi-info-circle' }}"
+       aria-hidden="true"></i>
+    <p class="mb-0 text-break">
+      {% if site_banner.read_only %}<strong>Read-only.</strong>{% endif %}
+      {{ site_banner.message }}
+    </p>
+  </div>
+{% endif %}

@@ -40,7 +40,7 @@ from typing import Any, Final
 
 from asfauthz.service_identity import DIRECTORY, acting_as
 
-from app import config
+from app import config, read_only
 from app.directory import audit, drift, service, write
 from app.loop_lock import LoopLock
 from app.roster import client as roster_client
@@ -91,6 +91,10 @@ async def catch_up() -> str | None:
         _LOGGER.warning("directory: no LDAP is configured, leaving the roster's changes unapplied")
         return f"it applies none of the roster's changes: {idle()}"
 
+    if (reason := await read_only.refusal()) is not None:
+        # its place stays where it is, and the next catch-up after the switch carries out what waited
+        _LOGGER.info("directory: read-only, leaving the roster's changes for later (%s)", reason)
+        return f"the directory is read-only: {reason}"
     async with _LOCK:
         cursor = await service.get_roster_cursor(CONSUMER)
         began, first = time.monotonic(), None
