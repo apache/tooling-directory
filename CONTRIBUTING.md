@@ -36,9 +36,10 @@ The directory reads who holds a role itself (`app/directory/roles.py`): admins f
 `cn=infrastructure-root`, the Secretary from the roster's bodies. A development instance has neither to ask, so it
 knows nobody, and the configuration has no list of roles. Sign in with the test login instead, which grants the roles
 it is asked for to its own session while `DIRECTORY_E2E` is set: `make container-keep` serves the app so (option C
-below), and `/e2e/login/<uid>?roles=secretary,admin` signs you in.
+below), and `/e2e/login/<uid>?roles=secretary,admin` signs you in. In a disposable environment, where
+`make container-keep` is refused, `scripts/run-preview.sh` serves the same.
 
-`config.yaml` is gitignored and made from the example (`cp config.yaml.example config.yaml`).
+Options A and B sign you in through ASF OAuth, with no role: to see the tool as a role, use option C.
 
 ### 3. Choose your development method
 
@@ -58,7 +59,7 @@ a fully configured VS Code development environment.
 Then open the project in VS Code and select **"Reopen in Container"** from
 the command palette. The container will build, install dependencies, and
 set up SSL certificates automatically. It writes `config.yaml` from the
-example, so add your role again afterwards.
+example.
 
 Once inside the container, start the application:
 
@@ -113,7 +114,7 @@ docker compose exec directory /bin/sh
 Without VS Code or Compose, `make container-keep` starts the dev server in a
 detached container on <http://localhost:8080>, and `make container-stop` takes
 it away. It serves the e2e fixtures with a configuration of its own
-(`scripts/run-preview.sh`), and signs you in with the test login (step 2).
+(`scripts/run-preview.sh`), and offers the test login (step 2).
 
 #### A disposable environment (isx)
 
