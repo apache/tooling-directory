@@ -305,11 +305,11 @@ async def test_a_read_again_logs_an_account_added_and_one_gone(fake, record) -> 
     ]
 
 
-async def test_a_read_again_that_the_roster_cannot_answer_loses_no_change_to_an_account(
+async def test_a_read_again_that_the_roster_cannot_answer_still_logs_the_changes_to_the_accounts(
     fake, record, monkeypatch
 ) -> None:
-    """The accounts are compared with the last reading that completed: a reading the roster stopped half way must
-    leave them as they were, for the next one to log."""
+    """The accounts are compared with the last reading from then on: a roster that stops the reading at the groups must
+    not take what changed in them with it, nor leave them unread."""
     await audit.reread()
     fake.person("new", "New Person")
 
@@ -320,8 +320,9 @@ async def test_a_read_again_that_the_roster_cannot_answer_loses_no_change_to_an_
         down.setattr(audit, "owned_groups", unavailable)
         await audit.reread()
 
-    assert await audit.reread() == 1
     assert logged(fake) == [("account", "added", "new", None, False)]
+    assert "new" in people.known(), "the accounts are read though the groups are not"
+    assert await audit.reread() == 0, "and the change is logged once"
 
 
 async def test_a_read_again_that_fails_is_logged_and_the_directory_goes_on(fake, monkeypatch, caplog) -> None:
