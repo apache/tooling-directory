@@ -205,10 +205,12 @@ class ListenerHealth(pydantic.BaseModel):
     def catching_up(self) -> None:
         self._state = "catching up"
 
-    def caught_up(self, took: float | None = None) -> None:
+    def caught_up(self, took: float | None = None, short: str | None = None) -> None:
+        """A catch-up that ran without an error: `short` is what kept it from catching up on everything."""
         _record(self._catch_ups)
         self._last_catch_up_error = None
-        self._came_to("caught up" if took is None else f"caught up in {took:.2f} s")
+        ran = "caught up" if took is None else f"caught up in {took:.2f} s"
+        self._came_to(ran if short is None else f"ran, but {short}")
         self._back_from_catching_up()
 
     def catch_up_failed(self, reason: str) -> None:
@@ -243,7 +245,8 @@ def health() -> dict[str, ListenerHealth]:
 
 
 Handler = Callable[[dict[str, Any]], Awaitable[None]]
-CatchUp = Callable[[], Awaitable[None]]
+CatchUp = Callable[[], Awaitable[str | None]]
+"""What a listener runs to catch up: it answers what kept it from catching up on everything, or None."""
 
 
 class PubSubListener:
@@ -390,7 +393,7 @@ class PubSubListener:
         self._last_catch_up = _elapsed()
         self.health.catching_up()
         try:
-            await self._catch_up()
+            short = await self._catch_up()
         except Exception as ex:
             # armed on purpose: a catch-up that failed has not caught up, and what it was for is not
             # going to arrive by any other route. Not worth the stream, though - dropping the
@@ -402,8 +405,11 @@ class PubSubListener:
 
         took = _elapsed() - self._last_catch_up
         self._missed_events = False
-        self.health.caught_up(took)
-        _LOGGER.info("%s: caught up in %.2f s", self.name, took)
+        self.health.caught_up(took, short)
+        if short is None:
+            _LOGGER.info("%s: caught up in %.2f s", self.name, took)
+        else:
+            _LOGGER.info("%s: ran in %.2f s, but %s", self.name, took, short)
 
     async def _process_payload(self, payload: dict[str, Any]) -> None:
         _LOGGER.debug("PUBSUB %s: %s", self.name, payload)
@@ -412,7 +418,13 @@ class PubSubListener:
         if "stillalive" in payload:
             return
 
-        _LOGGER.info("%s pubsub: an event on %s", self.name, payload.get("pubsub_path", self.topics))
+        # a handled event is the handler's to log (the ldap topic's can come in bursts); an announcement is this line
+        _LOGGER.log(
+            logging.DEBUG if self._handle else logging.INFO,
+            "%s pubsub: an event on %s",
+            self.name,
+            payload.get("pubsub_path", self.topics),
+        )
         self.health.heard(f"an event on {self.topics}")
         if self._handle is None:
             await self._run_catch_up()

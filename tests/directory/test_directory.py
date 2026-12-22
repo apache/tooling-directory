@@ -720,6 +720,44 @@ async def test_in_dev_mode_the_log_says_a_change_was_not_written(with_a_director
     )
 
 
+async def test_a_catch_up_that_stopped_says_so_to_the_listener(with_a_directory, log, monkeypatch) -> None:
+    ids = await log("refused")
+
+    async def refuse(roster_change: roster_client.Change) -> None:
+        raise ConnectionError("the directory hung up")
+
+    monkeypatch.setattr(write, "carry_out", refuse)
+
+    assert await directory.catch_up() == f"it stopped at roster change #{ids[0]}; the log says why"
+
+
+async def test_a_catch_up_with_no_directory_says_it_applies_nothing(running_app, log) -> None:
+    async with running_app.app_context():
+        await log("first")
+
+        assert await directory.catch_up() == "it applies none of the roster's changes: no LDAP configured"
+
+
+async def test_a_catch_up_that_carried_everything_out_says_nothing(with_a_directory, log) -> None:
+    await log("first")
+
+    assert await directory.catch_up() is None
+
+
+async def test_an_ldap_event_is_logged_with_the_entry_it_reads_again(with_a_directory, monkeypatch, caplog) -> None:
+    caplog.set_level(logging.INFO, logger="app.directory")
+    read: list[str] = []
+
+    async def observe(dn: str) -> None:
+        read.append(dn)
+
+    monkeypatch.setattr(audit, "observe", observe)
+    await directory.on_ldap_event({"dn": "uid=zed,ou=people,dc=apache,dc=org"})
+
+    assert read == ["uid=zed,ou=people,dc=apache,dc=org"]
+    assert "directory: LDAP changed uid=zed,ou=people,dc=apache,dc=org, reading it again" in caplog.messages
+
+
 # --- a reading on demand, which BAT core asks for before its reporting digest ----------------------
 
 

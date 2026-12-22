@@ -81,14 +81,15 @@ async def find_its_place() -> None:
 
 
 @acting_as(DIRECTORY)
-async def catch_up() -> None:
+async def catch_up() -> str | None:
     """Carry every change the roster made since this service's place into LDAP, in order, read as the
     roster's API answers them (`app.roster.client.changes`), until a read comes back empty: a read shorter
-    than the client asked for is not the end, since the server may cap a read lower."""
+    than the client asked for is not the end, since the server may cap a read lower. Answers what kept it from
+    carrying out every change, for the listener that ran it (`app.pubsub`): None where nothing did."""
     if idle() is not None:
         # not a failure to record: nothing was tried, and the log keeps it for when there is one
         _LOGGER.warning("directory: no LDAP is configured, leaving the roster's changes unapplied")
-        return
+        return f"it applies none of the roster's changes: {idle()}"
 
     async with _LOCK:
         cursor = await service.get_roster_cursor(CONSUMER)
@@ -101,7 +102,7 @@ async def catch_up() -> None:
                     cursor.stopped_at, cursor.detail = change.id, failure
                     await service.save_roster_cursor(cursor)
                     _LOGGER.warning("directory: stopped at roster change %s: %s", change.id, failure)
-                    return
+                    return f"it stopped at roster change #{change.id}; the log says why"
                 first = change.id if first is None else first
                 cursor.applied_through, cursor.stopped_at, cursor.detail = change.id, None, None
                 await service.save_roster_cursor(cursor)
@@ -114,6 +115,7 @@ async def catch_up() -> None:
                 cursor.applied_through,
                 time.monotonic() - began,
             )
+        return None
 
 
 def _described(change: roster_client.Change) -> str:
