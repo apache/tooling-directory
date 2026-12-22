@@ -409,17 +409,19 @@ async def test_each_build_is_followed_by_a_comparison(monkeypatch) -> None:
 
 
 @contextlib.asynccontextmanager
-async def _streamed(body: bytes, pieces: int) -> AsyncIterator[str]:
-    """Whimsy on loopback, sending `body` at /public/people.json in `pieces` writes, a moment apart, as a file of a
-    megabyte arrives from it: not in one read."""
+async def _streamed(body: bytes, size: int, *, endless: bool = False) -> AsyncIterator[str]:
+    """Whimsy on loopback, sending `body` at /public/people.json in writes of `size` bytes, a moment apart, as a file
+    of a megabyte arrives from it: not in one read. `endless`, and it goes on sending `body` and never ends."""
 
     async def served(request: web.Request) -> web.StreamResponse:
         answer = web.StreamResponse(headers={"Content-Type": "application/json"})
         await answer.prepare(request)
-        size = -(-len(body) // pieces)
-        for start in range(0, len(body), size):
-            await answer.write(body[start : start + size])
-            await asyncio.sleep(0.01)
+        while True:
+            for start in range(0, len(body), size):
+                await answer.write(body[start : start + size])
+                await asyncio.sleep(0.01)
+            if not endless:
+                break
         await answer.write_eof()
         return answer
 
@@ -439,12 +441,29 @@ LARGE = {"people_count": 20000, "people": {f"uid{n}": {"name": f"Person {n}"} fo
 async def test_a_file_that_arrives_in_pieces_is_read_to_its_end() -> None:
     """Whimsy's public_ldap_people.json is over a megabyte, and arrives in many reads."""
     body = json.dumps(LARGE).encode()
-    async with _streamed(body, pieces=20) as url:
+    async with _streamed(body, size=len(body) // 20) as url:
         assert await comparison._whimsys(url, "people.json") == LARGE
 
 
-async def test_a_file_larger_than_the_largest_is_refused_whatever_its_pieces(monkeypatch) -> None:
+async def test_a_file_larger_than_the_largest_is_refused_while_it_arrives(monkeypatch) -> None:
+    """Refused once it has gone past the largest, not once it has all arrived: this one never ends, and the read
+    would wait for it until the timeout."""
     monkeypatch.setattr(comparison, "LARGEST", 1000)
-    async with _streamed(json.dumps(LARGE).encode(), pieces=20) as url:
+    monkeypatch.setattr(comparison, "ASKED_FOR", 2.0)
+    async with _streamed(b"[" + b"0," * 100, size=100, endless=True) as url:
         with pytest.raises(ValueError, match="larger than 1000 bytes"):
             await comparison._whimsys(url, "people.json")
+
+
+@pytest.mark.parametrize(("length", "refused"), [(1000, False), (1001, True)], ids=["the largest", "one byte more"])
+async def test_a_file_of_the_largest_size_is_read_and_one_byte_more_is_not(
+    monkeypatch, length: int, refused: bool
+) -> None:
+    monkeypatch.setattr(comparison, "LARGEST", 1000)
+    body = b'"' + b"a" * (length - 2) + b'"'
+    async with _streamed(body, size=300) as url:
+        if refused:
+            with pytest.raises(ValueError, match="larger than 1000 bytes"):
+                await comparison._whimsys(url, "people.json")
+        else:
+            assert await comparison._whimsys(url, "people.json") == "a" * (length - 2)
