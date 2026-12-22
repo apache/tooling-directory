@@ -81,6 +81,19 @@ class _Event(NamedTuple):
     at: datetime.datetime
 
 
+_RECENT: Final = 10
+"""How many of a listener's last events the server status page lists."""
+
+
+class Heard(pydantic.BaseModel):
+    """One thing a listener did, for the list on `/admin/server-status`: an event on its topic, or a catch-up after
+    the stream was away. `what` names the topic and never the payload, which can name a uid or a DN."""
+
+    at: datetime.datetime
+    what: str
+    outcome: str | None = None
+
+
 class ListenerHealth(pydantic.BaseModel):
     """What one listener's pubsub stream has been doing, for `/admin/server-status`.
 
@@ -101,6 +114,7 @@ class ListenerHealth(pydantic.BaseModel):
     _catch_ups: collections.deque[_Event] = pydantic.PrivateAttr(default_factory=collections.deque)
     _last_error: str | None = pydantic.PrivateAttr(None)
     _last_catch_up_error: str | None = pydantic.PrivateAttr(None)
+    _recent: collections.deque[Heard] = pydantic.PrivateAttr(default_factory=lambda: collections.deque(maxlen=_RECENT))
 
     @pydantic.computed_field
     @property
@@ -144,6 +158,24 @@ class ListenerHealth(pydantic.BaseModel):
     def last_catch_up_error(self) -> str | None:
         return self._last_catch_up_error
 
+    def recent(self) -> list[Heard]:
+        """The last events and catch-ups, the newest first."""
+        return list(reversed(self._recent))
+
+    def heard(self, what: str) -> None:
+        """An event on the topic, or a catch-up the stream's absence started: `what` says which."""
+        self._recent.append(Heard(at=_now(), what=what))
+
+    def _came_to(self, outcome: str) -> None:
+        if self._recent and self._recent[-1].outcome is None:
+            self._recent[-1].outcome = outcome
+
+    def handled_event(self) -> None:
+        self._came_to("handled")
+
+    def handling_failed(self) -> None:
+        self._came_to("failed: the log says why")
+
     def connecting(self) -> None:
         self._state = "connecting"
         self._waiting_since = _elapsed()
@@ -173,13 +205,15 @@ class ListenerHealth(pydantic.BaseModel):
     def catching_up(self) -> None:
         self._state = "catching up"
 
-    def caught_up(self) -> None:
+    def caught_up(self, took: float | None = None) -> None:
         _record(self._catch_ups)
         self._last_catch_up_error = None
+        self._came_to("caught up" if took is None else f"caught up in {took:.2f} s")
         self._back_from_catching_up()
 
     def catch_up_failed(self, reason: str) -> None:
         self._last_catch_up_error = reason
+        self._came_to("catch-up failed: the log says why")
         self._back_from_catching_up()
 
     def _back_from_catching_up(self) -> None:
@@ -349,6 +383,7 @@ class PubSubListener:
             return
 
         _LOGGER.info("the %s pubsub stream was away, catching up on what it did not carry", self.name)
+        self.health.heard("a catch-up: the stream was away")
         await self._run_catch_up()
 
     async def _run_catch_up(self) -> None:
@@ -365,8 +400,10 @@ class PubSubListener:
             _LOGGER.error("%s: catching up failed", self.name, exc_info=ex)
             return
 
+        took = _elapsed() - self._last_catch_up
         self._missed_events = False
-        self.health.caught_up()
+        self.health.caught_up(took)
+        _LOGGER.info("%s: caught up in %.2f s", self.name, took)
 
     async def _process_payload(self, payload: dict[str, Any]) -> None:
         _LOGGER.debug("PUBSUB %s: %s", self.name, payload)
@@ -375,6 +412,8 @@ class PubSubListener:
         if "stillalive" in payload:
             return
 
+        _LOGGER.info("%s pubsub: an event on %s", self.name, payload.get("pubsub_path", self.topics))
+        self.health.heard(f"an event on {self.topics}")
         if self._handle is None:
             await self._run_catch_up()
             return
@@ -382,4 +421,7 @@ class PubSubListener:
         try:
             await self._handle(payload)
         except Exception as ex:
+            self.health.handling_failed()
             _LOGGER.error("%s: encountered exception during processing of pubsub payload", self.name, exc_info=ex)
+            return
+        self.health.handled_event()

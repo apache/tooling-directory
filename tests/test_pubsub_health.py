@@ -21,6 +21,8 @@ clock the test moves, so that the silence is the one the test makes and not howe
 from __future__ import annotations
 
 import datetime
+import logging
+import types
 
 from app import pubsub
 
@@ -77,3 +79,72 @@ def test_a_listener_that_never_hears_anything_reads_as_silent(monkeypatch) -> No
     clock.advance(20 * 60)
 
     assert health.state == "silent for 20 minutes"
+
+
+def test_an_event_and_the_catch_up_it_started_are_listed_with_its_outcome(monkeypatch) -> None:
+    clock = _Clock()
+    health = _listening(monkeypatch, clock)
+
+    health.heard("an event on roster")
+    health.catching_up()
+    health.caught_up(0.5)
+
+    assert [(heard.at, heard.what, heard.outcome) for heard in health.recent()] == [
+        (clock(), "an event on roster", "caught up in 0.50 s")
+    ]
+
+
+def test_a_failed_catch_up_or_handler_is_listed_without_its_error(monkeypatch) -> None:
+    """The error can name a uid or an address: the log says what it was."""
+    clock = _Clock()
+    health = _listening(monkeypatch, clock)
+
+    health.heard("an event on roster")
+    health.catch_up_failed("no account for amy@example.org")
+    clock.advance(1)
+    health.heard("an event on ldap")
+    health.handling_failed()
+    clock.advance(1)
+    health.heard("an event on ldap")
+    health.handled_event()
+
+    assert [heard.outcome for heard in health.recent()] == [
+        "handled",
+        "failed: the log says why",
+        "catch-up failed: the log says why",
+    ]
+
+
+def test_the_list_keeps_the_last_ten_the_newest_first(monkeypatch) -> None:
+    clock = _Clock()
+    health = _listening(monkeypatch, clock)
+
+    for n in range(12):
+        health.heard(f"event {n}")
+        clock.advance(1)
+
+    assert [heard.what for heard in health.recent()] == [f"event {n}" for n in range(11, 1, -1)]
+
+
+async def test_an_announcement_is_listed_and_logged_and_a_keepalive_is_neither(monkeypatch, caplog) -> None:
+    caplog.set_level(logging.INFO, logger="app.pubsub")
+    clock = _Clock()
+    _listening(monkeypatch, clock)
+    caught_up: list[bool] = []
+
+    async def catch_up() -> None:
+        caught_up.append(True)
+
+    server = types.SimpleNamespace(url="https://pubsub.example", user="", passwd="")
+    listener = pubsub.PubSubListener("test: roster", server, "roster", None, catch_up)  # type: ignore[arg-type]
+
+    await listener._process_payload({"stillalive": 1})
+    assert listener.health.recent() == []
+
+    await listener._process_payload({"pubsub_path": "/roster"})
+
+    assert caught_up == [True]
+    assert [(heard.what, heard.outcome) for heard in listener.health.recent()] == [
+        ("an event on roster", "caught up in 0.00 s")
+    ]
+    assert caplog.messages == ["test: roster pubsub: an event on /roster", "test: roster: caught up in 0.00 s"]
