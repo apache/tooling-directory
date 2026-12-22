@@ -304,11 +304,15 @@ apache/tooling-agenda#1190):
 
 While either is set, every page says so and why, and the status page says by which. A request that would change
 something - any method but GET, HEAD and OPTIONS - is refused with 503 and the reason, but for the switch itself
-(`/admin/banner`). The catch-up on the roster's changes waits at its place, and the public files are not built.
+(`/admin/banner`) and BAT's request to read LDAP again (`/api/directory/refresh`), a reading. While the file is there
+the banner cannot be changed: the file is for while the database is copied. The catch-up on the roster's changes waits
+at its place - one the switch meets half way stops there, and saves nothing - and the public files are not built.
 LDAP is still read, and the audit holds what it finds in memory until it may write it: the last reading of each group
-moves on with each reading, so a change not written then would be logged by none. Under all of this, a write to LDAP
-raises (`write.carry_out`). Made writable on the page, the directory catches up at once; with the file removed, at
-the next hour or the next announcement.
+moves on with each reading, so a change not written then would be logged by none. A restart loses what it holds: the
+first reading after a restart starts again, and logs nothing it did not see. Under all of this, a write to LDAP
+raises, in both places the directory writes it (`write.carry_out`, `settle`). Made writable on the page, the directory
+writes what the audit held and catches up at once; with the file removed, at the next reading and at the next hour or
+announcement.
 
 ## Its database
 

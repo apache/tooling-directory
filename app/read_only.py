@@ -25,10 +25,10 @@ for an operator on the server, where the page cannot be reached - while the data
 deployment, and neither is cached: each question reads both, so a switch holds from the next request on.
 
 While read-only, a request that would change something is refused before it starts (`refuse_writes`), a job that
-writes does not run (`held`), LDAP takes no write from the directory whatever asks for one (`app.directory.write`),
-and the catch-up on the roster's changes waits (`app.directory.catch_up`), to carry them out from its place once the
-directory is writable again. Reading goes on: LDAP is read, and the audit holds what it finds until it may write it
-(`app.directory.audit`).
+writes does not run (`held`), LDAP takes no write from the directory whatever asks for one (`app.directory.write`,
+`app.directory.settle`), and the catch-up on the roster's changes waits (`app.directory.catch_up`), to carry them
+out from its place once the directory is writable again. Reading goes on: LDAP is read, and the audit holds what it
+finds until it may write it (`app.directory.audit`).
 
 The database is lent (`read_banner_from`) rather than read here, so that this module reads no database of its own.
 """
@@ -147,7 +147,7 @@ async def refuse_to_write() -> None:
 
 def let_through(func: Any) -> Any:
     """Mark a route that `refuse_writes` lets through while the directory is read-only: a POST that changes nothing - a
-    preview, a draft - or the switch itself, which would otherwise lock itself on. tests/test_read_only.py
+    preview, a draft - or the switch itself, which would otherwise lock itself on. tests/directory/test_read_only.py
     lists them, so that another is not added unseen."""
     func.let_through = True
     return func

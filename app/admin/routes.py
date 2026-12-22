@@ -34,7 +34,7 @@ import sqlalchemy
 
 from app import access, config, db, directory, pubsub, read_only
 from app.db.models import DBBase
-from app.directory import comparison, drift, people, public, roles
+from app.directory import audit, comparison, drift, people, public, roles
 from app.directory import service as directory_service
 from app.when import when
 
@@ -291,6 +291,9 @@ async def banner(query_args: BannerQuery) -> str:
 async def set_banner() -> werkzeug.wrappers.Response | tuple[str, int]:
     """Put a banner in force, or clear it. Allowed while the directory is read-only: it is how the directory is made
     writable. Made writable, it catches up on the roster's changes at once, rather than at the next hour."""
+    if (await read_only.state()).by_file:
+        # the file is for while the database is copied: a row written now could land in the copy that is left behind
+        return f"{read_only.flag_file()} exists: remove it on the server before changing the banner.", 409
     form = await quart.request.form
     clear = form.get("action") == "clear"
     message = "" if clear else " ".join(form.get("message", "").split())
@@ -301,5 +304,6 @@ async def set_banner() -> werkzeug.wrappers.Response | tuple[str, int]:
     await directory_service.set_system_banner(message, making_read_only, reader.uid if reader else "")
     _LOGGER.warning("read-only: banner set by an admin; read-only %s", making_read_only)
     if not (await read_only.state()).read_only:
+        quart.current_app.add_background_task(audit.flush)
         quart.current_app.add_background_task(directory.catch_up)
     return quart.redirect(quart.url_for(".banner"))

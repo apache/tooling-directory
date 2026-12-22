@@ -209,41 +209,53 @@ async def test_making_it_writable_catches_up_at_once(running_app, authenticated_
 # --- requests -----------------------------------------------------------------------------------------------
 
 
+async def _switch_on(running_app, authenticated_client, switch: str) -> None:
+    if switch == "file":
+        async with running_app.app_context():
+            _flag_file()
+    else:
+        await _set(await _admin(authenticated_client), REASON, read_only_on=True)
+
+
 @pytest.mark.parametrize("switch", ["file", "banner"])
-async def test_a_write_is_refused_with_the_reason_and_reads_go_on(
-    running_app, authenticated_client, bat, monkeypatch, switch
-) -> None:
+async def test_a_write_is_refused_with_the_reason_before_it_starts(running_app, authenticated_client, switch) -> None:
+    secretary = await authenticated_client("sec-only", "secretary")
+
+    async def undo():
+        return await secretary.post("/api/directory/audit/999/undo")
+
+    assert (await undo()).status_code != 503, "writable, the undo is tried (and finds no row)"
+
+    await _switch_on(running_app, authenticated_client, switch)
+    refused = await undo()
+
+    assert refused.status_code == 503
+    assert await refused.get_data(as_text=True) == REASON + "\n"
+    assert refused.content_type == "text/plain; charset=utf-8"
+
+
+async def test_a_reading_goes_on_while_read_only(running_app, authenticated_client, bat, monkeypatch) -> None:
+    """BAT's digest asks the directory to read LDAP again before it sends: a reading, let through."""
     reread: list[bool] = []
 
     async def reading() -> None:
         reread.append(True)
 
     monkeypatch.setattr(directory, "reread", reading)
+    await _switch_on(running_app, authenticated_client, "file")
     client = running_app.test_client()
 
-    async def refresh():
-        return await client.post("/api/directory/refresh", headers={"Authorization": bat.bearer()})
+    refreshed = await client.post("/api/directory/refresh", headers={"Authorization": bat.bearer()})
 
-    assert (await refresh()).status_code == 200, "writable, the reading runs"
-    assert reread == [True]
-
-    if switch == "file":
-        async with running_app.app_context():
-            _flag_file()
-    else:
-        await _set(await _admin(authenticated_client), REASON, read_only_on=True)
-    refused = await refresh()
-
-    assert refused.status_code == 503
-    assert await refused.get_data(as_text=True) == REASON + "\n"
-    assert reread == [True], "the reading did not start"
-    status = await client.get("/api/directory/status", headers={"Authorization": bat.bearer()})
-    assert status.status_code == 200, "a read goes on"
+    assert (refreshed.status_code, reread) == (200, [True])
+    for method in ("HEAD", "OPTIONS"):
+        answer = await client.open("/api/directory/status", method=method, headers={"Authorization": bat.bearer()})
+        assert answer.status_code != 503, method
 
 
-LET_THROUGH: list[str] = ["client.admin.set_banner"]
-"""The routes past the refusal while the directory is read-only: the switch itself. Listed, so that one is not added
-unseen."""
+LET_THROUGH: list[str] = ["api.directory_refresh", "client.admin.set_banner"]
+"""The routes past the refusal while the directory is read-only: a reading on demand, and the switch itself. Listed, so
+that one is not added unseen."""
 
 
 def test_the_routes_let_through_while_read_only_are_these_and_no_others(app) -> None:
@@ -347,3 +359,152 @@ async def test_the_audit_holds_what_it_finds_while_read_only_and_writes_it_after
     assert [(row.entry, row.change) for row in await directory_service.get_directory_audit(10)] == [
         ("cn=board,ou=groups,ou=services,dc=apache,dc=org", "added")
     ]
+
+
+async def test_a_catch_up_the_switch_cuts_off_stops_and_saves_nothing(configured, roster_fake, monkeypatch) -> None:
+    """The file is for while the database is copied: a catch-up that met it half way writes no cursor then."""
+    carried: list[int] = []
+
+    async def carry_out(change: roster_client.Change) -> None:
+        if carried:
+            _flag_file()
+            await read_only.refuse_to_write()
+        carried.append(change.id)
+
+    monkeypatch.setattr(write, "carry_out", carry_out)
+    first, second = (
+        roster_fake.change(body_id="arbustum", body_kind="pmc", body_name="Arbustum", change="committer-joined", uid=u)[
+            "id"
+        ]
+        for u in ("first", "second")
+    )
+
+    assert await directory.catch_up() == f"the directory is read-only: {REASON}"
+    cursor = await directory_service.get_roster_cursor(directory.CONSUMER)
+    assert (cursor.applied_through, cursor.stopped_at, cursor.detail) == (first, None, None)
+    assert second not in carried
+
+
+async def test_an_undo_writes_nothing_to_ldap_while_read_only(configured) -> None:
+    from app.directory import settle
+
+    _flag_file()
+    row = DirectoryAudit(entry="cn=board,ou=groups,ou=services,dc=apache,dc=org", attribute="member", change="added")
+
+    with pytest.raises(read_only.ReadOnlyError):
+        await settle._write(row, "board", object)  # type: ignore[arg-type]
+
+
+async def test_held_rows_survive_a_save_that_fails(configured, monkeypatch) -> None:
+    monkeypatch.setattr(audit, "_HELD", [])
+    found = DirectoryAudit(entry="cn=board,ou=groups,ou=services,dc=apache,dc=org", attribute="member", change="added")
+    _flag_file()
+    await audit._save([found])
+    read_only.flag_file().unlink()
+
+    async def locked(_rows: object) -> None:
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(directory_service, "save_directory_audit", locked)
+    with pytest.raises(RuntimeError):
+        await audit._save([])
+
+    assert audit._HELD == [found]
+
+
+async def test_making_it_writable_on_the_page_writes_what_the_audit_held(
+    running_app, authenticated_client, monkeypatch
+) -> None:
+    flushed = asyncio.Event()
+
+    async def flush() -> None:
+        flushed.set()
+
+    monkeypatch.setattr(audit, "flush", flush)
+    admin = await _admin(authenticated_client)
+    await _set(admin, REASON, read_only_on=True)
+    await _set(admin, "", read_only_on=False, action="clear")
+
+    await asyncio.wait_for(flushed.wait(), 5)
+
+
+async def test_the_banner_is_not_changed_while_the_file_is_there(running_app, authenticated_client) -> None:
+    admin = await _admin(authenticated_client)
+    async with running_app.app_context():
+        _flag_file()
+
+    refused = await _set(admin, "LDAP maintenance on Friday.", read_only_on=False)
+
+    assert refused.status_code == 409
+    async with running_app.app_context():
+        assert await directory_service.get_system_banner() is None
+
+
+async def test_clear_makes_it_writable_whatever_the_box_says(running_app, authenticated_client) -> None:
+    admin = await _admin(authenticated_client)
+    await _set(admin, REASON, read_only_on=True)
+
+    await _set(admin, REASON, read_only_on=True, action="clear")
+
+    async with running_app.app_context():
+        assert await read_only.refusal() is None
+
+
+async def test_a_message_over_the_bound_is_refused(running_app, authenticated_client) -> None:
+    admin = await _admin(authenticated_client)
+
+    assert (await _set(admin, "x" * 1001, read_only_on=True)).status_code == 422
+    async with running_app.app_context():
+        assert await directory_service.get_system_banner() is None
+
+
+async def test_a_notice_is_never_the_reason(app, monkeypatch) -> None:
+    """The notice says nothing about why the directory cannot be changed; the file does."""
+    _banner_from(monkeypatch, read_only.Banner("LDAP maintenance on Friday.", read_only=False))
+    async with app.app_context():
+        _flag_file()
+        assert await read_only.refusal() == REASON
+        _flag_file("")
+        assert await read_only.refusal() == read_only.DEFAULT_REASON
+
+
+async def test_a_file_that_cannot_be_read_still_makes_it_read_only(app, monkeypatch) -> None:
+    """An operator's file made with umask 077 as root: there, but not the directory's to read."""
+    _banner_from(monkeypatch)
+    async with app.app_context():
+        path = _flag_file()
+        path.chmod(0)
+        try:
+            assert await read_only.refusal() == read_only.DEFAULT_REASON
+        finally:
+            path.chmod(0o644)
+
+
+async def test_only_the_start_of_a_long_file_is_read(app, monkeypatch) -> None:
+    _banner_from(monkeypatch)
+    async with app.app_context():
+        _flag_file("y" * 5000)
+        assert await read_only.refusal() == "y" * 1000
+
+
+async def test_a_page_is_served_when_the_banner_cannot_be_read(running_app, authenticated_client, monkeypatch) -> None:
+    admin = await _admin(authenticated_client)
+
+    async def broken() -> read_only.Banner:
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(read_only, "_SOURCE", [broken])
+    page = await admin.get("/")
+
+    assert page.status_code == 200
+    assert 'id="site-banner"' not in await page.get_data(as_text=True)
+
+
+async def test_the_status_page_says_the_file_made_it_read_only(running_app, authenticated_client) -> None:
+    admin = await _admin(authenticated_client)
+    async with running_app.app_context():
+        _flag_file()
+
+    status = await (await admin.get("/admin/server-status")).get_data(as_text=True)
+
+    assert "yes, by the file" in status
