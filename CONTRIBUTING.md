@@ -32,17 +32,13 @@ cd tooling-directory
 
 ### 2. Give yourself a role
 
-`config.yaml` is gitignored and made from the example. The roles are a configured
-list for now (`roles:` in it; role answers are to come from the library that the services share).
-Put your own Apache
-id in one of them to see the tool as that role:
+The directory reads who holds a role itself (`app/directory/roles.py`): admins from LDAP's `cn=tooling` and
+`cn=infrastructure-root`, the Secretary from the roster's bodies. A development instance has neither to ask, so it
+knows nobody, and the configuration has no list of roles. Sign in with the test login instead, which grants the roles
+it is asked for to its own session while `DIRECTORY_E2E` is set: `make container-keep` serves the app so (option C
+below), and `/e2e/login/<uid>?roles=secretary,admin` signs you in.
 
-```shell
-cp config.yaml.example config.yaml
-# then, under roles:, e.g.  secretary: [<your-asf-id>]
-```
-
-Members of the Tooling PMC are the Admin role whatever the lists say.
+`config.yaml` is gitignored and made from the example (`cp config.yaml.example config.yaml`).
 
 ### 3. Choose your development method
 
@@ -116,7 +112,8 @@ docker compose exec directory /bin/sh
 
 Without VS Code or Compose, `make container-keep` starts the dev server in a
 detached container on <http://localhost:8080>, and `make container-stop` takes
-it away. It needs a `config.yaml` (step 2).
+it away. It serves the e2e fixtures with a configuration of its own
+(`scripts/run-preview.sh`), and signs you in with the test login (step 2).
 
 #### A disposable environment (isx)
 
