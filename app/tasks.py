@@ -59,22 +59,23 @@ async def catch_up_and_read_the_roles_again() -> None:
         await roles.refresh()
 
 
-def _then[**P](
-    heard: Callable[P, Awaitable[None]], read_again: Callable[[], Awaitable[None]]
-) -> Callable[P, Awaitable[None]]:
+def _then[**P, R](
+    heard: Callable[P, Awaitable[R]], read_again: Callable[[], Awaitable[None]]
+) -> Callable[P, Awaitable[R]]:
     """`heard`, and then the roles it may have changed read again (`read_again`), whatever it met - but where it was
     cancelled: the app is stopping, and reads the roles when it starts again, so a call to the roster then would only
     hold up the stop."""
 
-    async def and_the_roles(*args: P.args, **kwargs: P.kwargs) -> None:
+    async def and_the_roles(*args: P.args, **kwargs: P.kwargs) -> R:
         try:
-            await heard(*args, **kwargs)
+            answer = await heard(*args, **kwargs)
         except asyncio.CancelledError:
             raise
         except BaseException:
             await read_again()
             raise
         await read_again()
+        return answer
 
     return and_the_roles
 
