@@ -305,6 +305,26 @@ async def test_a_read_again_logs_an_account_added_and_one_gone(fake, record) -> 
     ]
 
 
+async def test_a_read_again_that_the_roster_cannot_answer_still_logs_the_changes_to_the_accounts(
+    fake, record, monkeypatch
+) -> None:
+    """The accounts are compared with the last reading from then on: a roster that stops the reading at the groups must
+    not take what changed in them with it, nor leave them unread."""
+    await audit.reread()
+    fake.person("new", "New Person")
+
+    async def unavailable() -> set[str]:
+        raise roster_client.UnavailableError("503 Service Unavailable")
+
+    with monkeypatch.context() as down, pytest.raises(roster_client.UnavailableError):
+        down.setattr(audit, "owned_groups", unavailable)
+        await audit.reread()
+
+    assert logged(fake) == [("account", "added", "new", None, False)]
+    assert "new" in people.known(), "the accounts are read though the groups are not"
+    assert await audit.reread() == 0, "and the change is logged once"
+
+
 async def test_a_read_again_that_fails_is_logged_and_the_directory_goes_on(fake, monkeypatch, caplog) -> None:
     """The audit is a record of LDAP, not a condition of serving."""
 
@@ -317,6 +337,26 @@ async def test_a_read_again_that_fails_is_logged_and_the_directory_goes_on(fake,
         await directory.reread()
 
     assert "directory: could not read LDAP again" in caplog.text
+
+
+async def test_a_read_again_while_the_roster_does_not_answer_is_a_warning_without_a_traceback(
+    fake, monkeypatch, caplog
+) -> None:
+    """The roster restarts with the node: it is not a failure of the directory, and says when it is read again."""
+
+    async def unavailable() -> int:
+        raise roster_client.UnavailableError("503 Service Unavailable")
+
+    monkeypatch.setattr(audit, "reread", unavailable)
+
+    with caplog.at_level(logging.WARNING):
+        await directory.reread()
+
+    (record,) = caplog.records
+    assert record.levelno == logging.WARNING
+    assert record.exc_info is None
+    assert "the roster did not answer: 503 Service Unavailable" in record.getMessage()
+    assert "reads again after the next gap in LDAP's events or at 03:45" in record.getMessage()
 
 
 async def test_the_directorys_own_write_is_logged_with_the_roster_change(fake, record) -> None:

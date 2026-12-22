@@ -38,6 +38,7 @@ import logging
 import time
 from typing import TYPE_CHECKING, Any, Final
 
+from asfauthz.quart.service_http import UnavailableError
 from asfauthz.service_identity import DIRECTORY, acting_as
 
 from app import config, read_only
@@ -155,6 +156,14 @@ async def reread() -> None:
         return
     try:
         logged = await audit.reread()
+    except UnavailableError as error:
+        # the roster is not up, as it is not while it restarts: nothing is wrong that its next answer does not mend
+        _LOGGER.warning(
+            "directory: LDAP was not read again, the roster did not answer: %s. The audit has the last reading, and "
+            "reads again after the next gap in LDAP's events or at 03:45, whichever comes first",
+            error,
+        )
+        return
     except Exception:
         # the audit is a record of LDAP, not a condition of serving: the roster reads LDAP itself
         _LOGGER.exception("directory: could not read LDAP again")
