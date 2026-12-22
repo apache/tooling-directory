@@ -97,6 +97,7 @@ async def test_the_sidebar_offers_each_reader_the_pages_they_may_open(running_ap
         "Documentation",
         "Data browser",
         "Server status",
+        "Server logs",
         "Comparison with Whimsy",
     ]
     assert re.search(r'aria-label="Data browser"[^>]*aria-current="page"', admin), "the page open is marked"
