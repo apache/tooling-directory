@@ -20,6 +20,7 @@ when they agree - and never what either holds."""
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import datetime
 import json
@@ -405,3 +406,45 @@ async def test_each_build_is_followed_by_a_comparison(monkeypatch) -> None:
     await tasks.build_the_public_files()
 
     assert done == ["build", "compare"]
+
+
+@contextlib.asynccontextmanager
+async def _streamed(body: bytes, pieces: int) -> AsyncIterator[str]:
+    """Whimsy on loopback, sending `body` at /public/people.json in `pieces` writes, a moment apart, as a file of a
+    megabyte arrives from it: not in one read."""
+
+    async def served(request: web.Request) -> web.StreamResponse:
+        answer = web.StreamResponse(headers={"Content-Type": "application/json"})
+        await answer.prepare(request)
+        size = -(-len(body) // pieces)
+        for start in range(0, len(body), size):
+            await answer.write(body[start : start + size])
+            await asyncio.sleep(0.01)
+        await answer.write_eof()
+        return answer
+
+    app = web.Application()
+    app.router.add_get("/public/people.json", served)
+    server = TestServer(app, host="127.0.0.1")
+    await server.start_server()
+    try:
+        yield f"http://127.0.0.1:{server.port}"
+    finally:
+        await server.close()
+
+
+LARGE = {"people_count": 20000, "people": {f"uid{n}": {"name": f"Person {n}"} for n in range(20000)}}
+
+
+async def test_a_file_that_arrives_in_pieces_is_read_to_its_end() -> None:
+    """Whimsy's public_ldap_people.json is over a megabyte, and arrives in many reads."""
+    body = json.dumps(LARGE).encode()
+    async with _streamed(body, pieces=20) as url:
+        assert await comparison._whimsys(url, "people.json") == LARGE
+
+
+async def test_a_file_larger_than_the_largest_is_refused_whatever_its_pieces(monkeypatch) -> None:
+    monkeypatch.setattr(comparison, "LARGEST", 1000)
+    async with _streamed(json.dumps(LARGE).encode(), pieces=20) as url:
+        with pytest.raises(ValueError, match="larger than 1000 bytes"):
+            await comparison._whimsys(url, "people.json")
