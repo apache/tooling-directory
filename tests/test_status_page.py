@@ -149,3 +149,45 @@ async def test_a_listener_says_it_failed_and_not_what_its_error_names(
     assert "<td>reconnecting</td>" in page and "<td>in the log</td>" in page
     for personal in ("zed", "amy@example.org", "IntegrityError"):
         assert personal not in page, personal
+
+
+async def test_the_recent_events_say_the_topic_and_the_outcome_and_nothing_of_the_payload(
+    authenticated_client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pubsub, "_now", lambda: AT)
+    health = pubsub.ListenerHealth()
+    health.heard("an event on roster")
+    health.caught_up(0.25)
+    health.heard("an event on ldap")
+    health.handling_failed()
+    monkeypatch.setattr(pubsub, "_HEALTH", {"directory": health})
+
+    page = await _page(authenticated_client)
+
+    assert 'data-testid="recent-events"' in page
+    assert "<td>an event on roster</td>" in page and "<td>caught up in 0.25 s</td>" in page
+    assert "<td>an event on ldap</td>" in page and "<td>failed: the log says why</td>" in page
+
+
+async def test_a_listener_that_heard_nothing_says_so(authenticated_client, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(pubsub, "_HEALTH", {"directory": pubsub.ListenerHealth()})
+
+    page = await _page(authenticated_client)
+
+    assert "No event heard since the server started, besides the keepalives." in page
+
+
+async def test_the_recent_events_of_every_listener_are_listed_the_newest_first(
+    authenticated_client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    times = iter(AT + datetime.timedelta(minutes=minute) for minute in (0, 1, 2))
+    monkeypatch.setattr(pubsub, "_now", lambda: next(times))
+    roster, ldap = pubsub.ListenerHealth(), pubsub.ListenerHealth()
+    roster.heard("first")
+    ldap.heard("second")
+    roster.heard("third")
+    monkeypatch.setattr(pubsub, "_HEALTH", {"directory": roster, "directory: LDAP": ldap})
+
+    page = await _page(authenticated_client)
+
+    assert page.index("<td>third</td>") < page.index("<td>second</td>") < page.index("<td>first</td>")

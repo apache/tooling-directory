@@ -35,6 +35,7 @@ docs/directory.md.
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any, Final
 
 from asfauthz.service_identity import DIRECTORY, acting_as
@@ -80,27 +81,52 @@ async def find_its_place() -> None:
 
 
 @acting_as(DIRECTORY)
-async def catch_up() -> None:
+async def catch_up() -> str | None:
     """Carry every change the roster made since this service's place into LDAP, in order, read as the
     roster's API answers them (`app.roster.client.changes`), until a read comes back empty: a read shorter
-    than the client asked for is not the end, since the server may cap a read lower."""
+    than the client asked for is not the end, since the server may cap a read lower. Answers what kept it from
+    carrying out every change, for the listener that ran it (`app.pubsub`): None where nothing did."""
     if idle() is not None:
         # not a failure to record: nothing was tried, and the log keeps it for when there is one
         _LOGGER.warning("directory: no LDAP is configured, leaving the roster's changes unapplied")
-        return
+        return f"it applies none of the roster's changes: {idle()}"
 
     async with _LOCK:
         cursor = await service.get_roster_cursor(CONSUMER)
+        began, first = time.monotonic(), None
         while changes := await roster_client.changes(after=cursor.applied_through):
             for change in changes:
+                _LOGGER.info("directory: roster change %s", _described(change))
                 failure = await _carried_out(change)
                 if failure is not None:
                     cursor.stopped_at, cursor.detail = change.id, failure
                     await service.save_roster_cursor(cursor)
                     _LOGGER.warning("directory: stopped at roster change %s: %s", change.id, failure)
-                    return
+                    return f"it stopped at roster change #{change.id}; the log says why"
+                first = change.id if first is None else first
                 cursor.applied_through, cursor.stopped_at, cursor.detail = change.id, None, None
                 await service.save_roster_cursor(cursor)
+        if first is None:
+            _LOGGER.info("directory: no roster change after #%s", cursor.applied_through)
+        else:
+            _LOGGER.info(
+                "directory: carried out roster changes #%s to #%s in %.2f s",
+                first,
+                cursor.applied_through,
+                time.monotonic() - began,
+            )
+        return None
+
+
+def _described(change: roster_client.Change) -> str:
+    """One change for the log: its number, what changed, the body, and the uid it was for - never a name. In dev mode
+    the directory writes nothing to LDAP (`_carried_out`), and the line says so."""
+    line = f"#{change.id}: {change.change} {change.body_kind} {change.body_name}"
+    if change.uid is not None:
+        line += f" ({change.uid})"
+    if config.get().base.dev_mode:
+        line += ", not written to LDAP in dev mode"
+    return line
 
 
 @acting_as(DIRECTORY)
@@ -124,6 +150,7 @@ async def on_ldap_event(event: dict[str, Any]) -> None:
     """One of LDAP's change events, as pubsub hands it over (`app.tasks`): read the entry
     its `dn` names again and log what changed (`audit.observe`) - or, where that fails, everything again."""
     dn = event.get("dn")
+    _LOGGER.info("directory: LDAP changed %s, reading it again", dn)
     try:
         await audit.observe(dn)
     except Exception:

@@ -77,6 +77,7 @@ async def server_status() -> str:
         secretaries=roles.secretaries_read(),
         pubsub_configured=app_config.is_pubsub_configured(),
         listeners={name: _listener(health) for name, health in pubsub.health().items()},
+        recent_events=_recent_events(),
         comparison=drift.last_drift(),
         comparison_failed=drift.last_failure(),
         report=drift.last_report(),
@@ -93,6 +94,13 @@ _LISTENER_COLUMNS: Final[tuple[tuple[str, str], ...]] = (
 )
 """What the page shows of a listener's health, and the words it heads each with. Not its last errors, whose text
 is an exception's and can name a uid or an address: the page says there is one, and the log says what."""
+
+
+def _recent_events() -> list[tuple[str, pubsub.Heard]]:
+    """What the listeners heard and did lately, each with the listener's name, the newest first: the topic and the
+    outcome of each, and nothing of the payload."""
+    heard = [(name, event) for name, health in pubsub.health().items() for event in health.recent()]
+    return sorted(heard, key=lambda named: named[1].at, reverse=True)
 
 
 def _listener(health: pubsub.ListenerHealth) -> dict[str, object]:

@@ -25,6 +25,8 @@ as the directory does in production, over HTTP from the fake roster (`roster_fak
 
 from __future__ import annotations
 
+import logging
+import re
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -685,6 +687,75 @@ async def test_with_no_directory_configured_nothing_is_carried_out_or_passed(run
         await directory.catch_up()
 
         assert (await directory_service.get_roster_cursor(directory.CONSUMER)).applied_through == 0
+
+
+async def test_each_change_carried_out_is_logged_with_its_number_body_and_uid(with_a_directory, log, caplog) -> None:
+    """For a reader of the log who wants to know what an announcement led to: each change, then the range."""
+    caplog.set_level(logging.INFO, logger="app.directory")
+    ids = await log("first", "second")
+
+    await directory.catch_up()
+    await directory.catch_up()
+
+    lines = [record.getMessage() for record in caplog.records if record.name == "app.directory"]
+    assert lines == [
+        f"directory: roster change #{ids[0]}: committer-joined pmc Arbustum (first)",
+        f"directory: roster change #{ids[1]}: committer-joined pmc Arbustum (second)",
+        lines[2],
+        f"directory: no roster change after #{ids[1]}",
+    ]
+    assert re.fullmatch(rf"directory: carried out roster changes #{ids[0]} to #{ids[1]} in \d+\.\d\d s", lines[2])
+
+
+async def test_in_dev_mode_the_log_says_a_change_was_not_written(with_a_directory, log, monkeypatch, caplog) -> None:
+    caplog.set_level(logging.INFO, logger="app.directory")
+    monkeypatch.setattr(config.get().base, "dev_mode", True)
+    ids = await log("first")
+
+    await directory.catch_up()
+
+    assert (
+        f"directory: roster change #{ids[0]}: committer-joined pmc Arbustum (first), not written to LDAP in dev mode"
+        in caplog.messages
+    )
+
+
+async def test_a_catch_up_that_stopped_says_so_to_the_listener(with_a_directory, log, monkeypatch) -> None:
+    ids = await log("refused")
+
+    async def refuse(roster_change: roster_client.Change) -> None:
+        raise ConnectionError("the directory hung up")
+
+    monkeypatch.setattr(write, "carry_out", refuse)
+
+    assert await directory.catch_up() == f"it stopped at roster change #{ids[0]}; the log says why"
+
+
+async def test_a_catch_up_with_no_directory_says_it_applies_nothing(running_app, log) -> None:
+    async with running_app.app_context():
+        await log("first")
+
+        assert await directory.catch_up() == "it applies none of the roster's changes: no LDAP configured"
+
+
+async def test_a_catch_up_that_carried_everything_out_says_nothing(with_a_directory, log) -> None:
+    await log("first")
+
+    assert await directory.catch_up() is None
+
+
+async def test_an_ldap_event_is_logged_with_the_entry_it_reads_again(with_a_directory, monkeypatch, caplog) -> None:
+    caplog.set_level(logging.INFO, logger="app.directory")
+    read: list[str] = []
+
+    async def observe(dn: str) -> None:
+        read.append(dn)
+
+    monkeypatch.setattr(audit, "observe", observe)
+    await directory.on_ldap_event({"dn": "uid=zed,ou=people,dc=apache,dc=org"})
+
+    assert read == ["uid=zed,ou=people,dc=apache,dc=org"]
+    assert "directory: LDAP changed uid=zed,ou=people,dc=apache,dc=org, reading it again" in caplog.messages
 
 
 # --- a reading on demand, which BAT core asks for before its reporting digest ----------------------

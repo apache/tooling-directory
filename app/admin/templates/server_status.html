@@ -79,6 +79,33 @@
         </tbody>
       </table>
     </div>
+    <h3 class="h6 mt-3">Recent events</h3>
+    {% if recent_events %}
+      <div class="table-responsive">
+        <table class="table table-sm" data-testid="recent-events">
+          <thead>
+            <tr>
+              <th scope="col">At</th>
+              <th scope="col">Listener</th>
+              <th scope="col">What</th>
+              <th scope="col">Outcome</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for name, event in recent_events %}
+              <tr>
+                <td>{{ event.at.strftime("%Y-%m-%d %H:%M:%S %Z") }}</td>
+                <td>{{ name }}</td>
+                <td>{{ event.what }}</td>
+                <td>{{ event.outcome or "under way" }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p data-testid="recent-events">No event heard since the server started, besides the keepalives.</p>
+    {% endif %}
   {% else %}
     <p data-testid="listeners">
       {% if pubsub_configured %}
