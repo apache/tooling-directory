@@ -31,7 +31,7 @@ import quart_tasks
 from asfauthz.quart import optional
 from asfauthz.quart.service_http import RefusedError, UnavailableError
 
-from app import directory, pubsub, read_only
+from app import alias_table, directory, pubsub, read_only
 from app.directory import audit, comparison, people, public, roles
 
 if TYPE_CHECKING:
@@ -54,6 +54,12 @@ async def catch_up_and_read_the_roles_again() -> None:
         await _catch_up()
     finally:
         await roles.refresh()
+
+
+@TASKS.cron("20 * * * *")
+async def read_the_alias_table_again() -> None:
+    """Every hour: the roster's alias table, which changes when the roster is deployed with another."""
+    await alias_table.read_again()
 
 
 async def _catch_up() -> None:
@@ -172,6 +178,9 @@ def setup(quart_app: QuartApp, app_config: AppConfig, test_environment: bool) ->
 
     @quart_app.before_serving
     async def read_and_listen() -> None:
+        # Before anything reads a name: the roster's route is anybody's, so it is asked with no credential, and
+        # answers before the directory serves its keys. With neither the roster's table nor one kept, startup stops.
+        await alias_table.read()
         # its own database alone, which the app has opened by now: before anything could catch up, or read LDAP
         await directory.find_its_place()
         await people.read_corrections()

@@ -42,7 +42,7 @@ from asfauthz.quart import (
     session_cookie,
 )
 
-from app import access, db, read_only, tasks, version
+from app import access, alias_table, db, read_only, tasks, version
 from app.models.role import DOCUMENTATION_ROLES
 
 if TYPE_CHECKING:
@@ -191,6 +191,8 @@ def create_app(
 
     config.setup_app_config(quart_app, app_config)
     _setup_logging(quart_app, app_config, test_environment)
+    # the table kept last, until the roster's is read before serving (`tasks`): a name read before then reads by it
+    alias_table.load_kept()
     db.init_database(quart_app)
     tasks.setup(quart_app, app_config, test_environment)
     security_headers.setup_security_headers(quart_app, lambda: app_config.base.csp_report_only)
