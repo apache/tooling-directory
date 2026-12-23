@@ -34,9 +34,14 @@ KEPT: Final = "aliases.json"
 """The file in the state directory where the directory keeps the last table the roster answered."""
 
 
+SECTIONS: Final = ("committees", "offices", "tlps")
+
+
 def table() -> dict[str, Any]:
-    """The table as the roster's route answers it: the file's three sections, read as YAML reads them."""
-    return yaml.safe_load(FIXTURE.read_text("utf-8"))
+    """The table as the roster's route answers it: the file's three sections and nothing else of it, read as YAML
+    reads them."""
+    read = yaml.safe_load(FIXTURE.read_text("utf-8"))
+    return {section: read[section] for section in SECTIONS}
 
 
 def keep_in(state_dir: pathlib.Path) -> None:

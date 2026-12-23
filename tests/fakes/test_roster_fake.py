@@ -191,11 +191,23 @@ async def test_the_index_of_the_record_is_not_served_and_reaches_its_route_as_a_
     assert roster_fake.reached == ["record"]
 
 
-async def test_the_alias_table_is_the_copy_of_the_roster_s_and_is_kept_in_the_app_s_state_directory(asked) -> None:
-    """What the roster's `GET /api/roster/aliases` answers, and what a directory that cannot ask it has kept."""
+async def test_the_alias_table_is_answered_from_the_copy_and_kept_in_the_app_s_state_directory(asked) -> None:
+    """The fake answers the copy, and a directory that cannot ask has it kept. That the copy is the roster's is the
+    workflow's to say (`.github/workflows/aliases.yml`)."""
     answer = await ask(asked.url, "GET /api/roster/aliases")
 
     assert (answer.status, answer.body) == (200, aliases.table())
     assert answer.body["offices"]["rai"] == ["Responsible AI", "Responsible AI Advisory Committee"]
     kept = config.get().base.state_dir_path / aliases.KEPT
     assert json.loads(kept.read_text("utf-8")) == aliases.table()
+
+
+async def test_refusing_every_route_leaves_the_alias_table_answered(asked) -> None:
+    """The roster refuses nobody the alias table, so a fake refusing everything does not either."""
+    asked.refuse()
+
+    answers = [await ask(asked.url, f"GET /api/roster/{route}") for route in ("changes", "aliases")]
+
+    assert [answer.status for answer in answers] == [403, 200]
+    with pytest.raises(ValueError, match="refuses nobody"):
+        asked.refuse(route="aliases")

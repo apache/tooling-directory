@@ -111,6 +111,14 @@ class RosterFake(Fake):
             return plain_answer(ServiceUnavailable(FILES_UNREADABLE))
         return json_answer(200, self.current)
 
+    def refuse(self, status: int = 403, route: str | None = None) -> None:
+        """Refuse `route`, or every route but the alias table: that one is anybody's, and the roster refuses nobody
+        it (`roster_aliases` is `public`)."""
+        if route == "aliases":
+            raise ValueError("the roster refuses nobody the alias table")
+        for name in [route] if route is not None else sorted(self.route_names - {"aliases"}):
+            super().refuse(status, name)
+
     def unavailable(self, route: str | None = None) -> None:
         """Answer `route`, or every route but the register, 503 with the route's own message. The register's 503
         says why it cannot be read, which is `podlings_unreadable`'s to give."""

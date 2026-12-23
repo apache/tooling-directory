@@ -1,0 +1,6 @@
+# What this repository adds to the behaviour comparison (scripts/ci/behaviour_rules.py).
+
+# The roster's alias table, as the record reads it with no roster to ask: a change to it is a change to every
+# name the record gives an id
+everything_when = ["tests/fakes/aliases.*"]
+harness_files = ["tests/fakes/aliases.*"]
