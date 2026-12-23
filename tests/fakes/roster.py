@@ -21,7 +21,8 @@ Incubator's register and whether it can be read, the record's documents, and the
 files have them and as the record last read has them - each as the client's own model takes it. It answers as the
 roster's routes do (apache/tooling-agenda `app.roster.api`): the changes after a cursor, at most `limit` and never
 more than a read answers; the register, or 503 where it cannot be read; every body of the record, by id; and the
-current bodies, or 503 where committee-info cannot be read. It checks no JWT."""
+current bodies, or 503 where committee-info cannot be read; and the alias table (`tests.fakes.aliases`). It checks no
+JWT."""
 
 from __future__ import annotations
 
@@ -37,6 +38,7 @@ from werkzeug.exceptions import BadRequest, ServiceUnavailable
 
 from app.roster import client as roster
 from app.roster.record import Body as RecordBody
+from tests.fakes import aliases
 from tests.fakes.cases import NOW
 from tests.fakes.serving import Fake, json_answer, plain_answer
 
@@ -76,7 +78,11 @@ class RosterFake(Fake):
             web.get("/api/roster/podlings", self._podlings, name="podlings"),
             web.get("/api/roster/record", self._record, name="record"),
             web.get("/api/roster/bodies", self._bodies, name="bodies"),
+            web.get("/api/roster/aliases", self._aliases, name="aliases"),
         ]
+
+    async def _aliases(self, request: web.Request) -> web.Response:
+        return json_answer(200, aliases.table())
 
     async def _changes(self, request: web.Request) -> web.Response:
         try:

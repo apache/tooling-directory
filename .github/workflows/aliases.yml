@@ -1,0 +1,33 @@
+name: The alias table is the roster's
+
+# The tests, the behaviour record and the e2e server run with no roster to ask, so they read a copy of the roster's
+# alias table (tests/fakes/aliases.py). This fails when the copy differs from the roster's aliases.yaml on main:
+# copy the roster's file over it. Every day too, since the roster's file changes in the roster's repository.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Compare tests/fakes/aliases.yaml with the roster's aliases.yaml on main
+        run: |
+          curl --fail --silent --show-error --location --retry 3 \
+            https://raw.githubusercontent.com/apache/tooling-roster/main/app/models/data/aliases.yaml \
+            > "$RUNNER_TEMP/roster-aliases.yaml"
+          diff -u "$RUNNER_TEMP/roster-aliases.yaml" tests/fakes/aliases.yaml

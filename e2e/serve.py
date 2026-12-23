@@ -106,6 +106,10 @@ def main(config_path: str = "e2e/e2e-config.yaml") -> None:
     if not state_dir.name.startswith("state-e2e"):
         raise SystemExit(f"refusing to clear {state_dir}: the e2e state directory is state-e2e")
     shutil.rmtree(state_dir, ignore_errors=True)
+    # the alias table as the directory keeps it: the roster it would read it from answers nowhere
+    from tests.fakes import aliases
+
+    aliases.keep_in(state_dir)
 
     application = app.webapp.create_app(str(REPO_ROOT), config_path, development=True)
     put_ldap_in()

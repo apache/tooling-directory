@@ -21,13 +21,16 @@ each change refused that the route would not write, and each route made to answe
 from __future__ import annotations
 
 import datetime
+import json
 
 import jsonschema
 import pydantic
 import pytest
 from asfauthz.quart import service_http
 
+from app import config
 from app.roster import client as roster
+from tests.fakes import aliases
 from tests.fakes.cases import NOW
 from tests.fakes.serving import ask
 
@@ -186,3 +189,13 @@ async def test_the_index_of_the_record_is_not_served_and_reaches_its_route_as_a_
 
     assert answer.status == 404
     assert roster_fake.reached == ["record"]
+
+
+async def test_the_alias_table_is_the_copy_of_the_roster_s_and_is_kept_in_the_app_s_state_directory(asked) -> None:
+    """What the roster's `GET /api/roster/aliases` answers, and what a directory that cannot ask it has kept."""
+    answer = await ask(asked.url, "GET /api/roster/aliases")
+
+    assert (answer.status, answer.body) == (200, aliases.table())
+    assert answer.body["offices"]["rai"] == ["Responsible AI", "Responsible AI Advisory Committee"]
+    kept = config.get().base.state_dir_path / aliases.KEPT
+    assert json.loads(kept.read_text("utf-8")) == aliases.table()
