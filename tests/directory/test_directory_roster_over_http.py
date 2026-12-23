@@ -316,6 +316,7 @@ async def test_the_daily_check_warns_where_the_roster_does_not_answer(
     assert logged[0].exc_info is None, "no traceback"
     failed = drift.last_failure()
     assert failed is not None and failed.why.startswith("UnavailableError: "), failed
+    assert rereads == ["reread"], "it reads LDAP again first"
 
 
 async def test_the_daily_check_still_fails_where_the_roster_refuses(
@@ -326,6 +327,25 @@ async def test_the_daily_check_still_fails_where_the_roster_refuses(
 
     with pytest.raises(service_http.RefusedError):
         await directory.check()
+
+
+async def test_the_daily_check_still_fails_where_ldap_cannot_be_read(
+    app, with_ldap, status, rereads, monkeypatch
+) -> None:
+    """Only a roster that did not answer is a warning: LDAP that cannot be read is a fault of its own."""
+
+    async def unreadable() -> dict[str, audit.Group]:
+        raise bonsai.LDAPError("ldap.apache.org refused the bind")
+
+    monkeypatch.setattr(audit, "read_owned", unreadable)
+    monkeypatch.setattr(roster_client, "record", _no_bodies)
+
+    with pytest.raises(bonsai.LDAPError):
+        await directory.check()
+
+
+async def _no_bodies() -> list[object]:
+    return []
 
 
 async def test_a_register_the_roster_cannot_answer_fails_the_check_within_ldap_alone(app, status, monkeypatch) -> None:

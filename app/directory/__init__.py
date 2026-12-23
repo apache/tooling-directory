@@ -196,7 +196,8 @@ async def check() -> None:
     try:
         await drift.compare()
     except UnavailableError as error:
-        # the roster is not up, as it is not while it restarts: the status page says when the comparison failed and why
+        # the roster is not up, as it is not while it restarts: the status page says when the comparison failed, and
+        # this line says why
         _LOGGER.warning(
             "directory: LDAP was not compared with the roster, the roster did not answer: %s. The status page says so, "
             "and the comparison runs again at 03:45",
