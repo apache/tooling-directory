@@ -32,7 +32,8 @@ logging:
 
 # Where BAT core and the roster answer: required, there is no default. The directory reads the
 # roster's change log, record and bodies at roster.url, and checks a JWT each one signs against the
-# keys published at its url. Plain http only to a loopback address (127.0.0.1, [::1]).
+# keys published at its url. It reads the roster's alias table there too, with no JWT; with no roster
+# answering and no table kept in the state directory, it does not start (CONTRIBUTING.md, "The alias table"). Plain http only to a loopback address (127.0.0.1, [::1]).
 agenda:
   url: https://localhost:4400                   # required
   # where readers reach BAT: a person on the directory's pages links to their profile there

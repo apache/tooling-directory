@@ -61,6 +61,8 @@ cp config.yaml.example config.yaml
 sed -i 's|host: localhost|host: 0.0.0.0|' config.yaml
 
 make sync
+# the tests' copy of the roster's alias table, kept as the directory keeps it: no roster answers in here
+uv run python -c "import pathlib; from tests.fakes import aliases; aliases.keep_in(pathlib.Path('state'))"
 make init
 # The frontend's dependencies, which the watcher `make dev` starts imports. The bundle `make build`
 # also writes is thrown away when the watcher starts; it is the same command the devcontainer runs.
