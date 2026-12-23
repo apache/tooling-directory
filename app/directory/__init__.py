@@ -182,8 +182,8 @@ async def on_ldap_event(event: dict[str, Any]) -> None:
         await audit.observe(dn)
     except Exception:
         _LOGGER.exception("directory: could not read %s again", dn)
-        # everything again, or the account the event named stays as it was until the 02:00 reading
-        # (`data_bundle.reload_roster`)
+        # everything again, or the account the event named stays as it was until the next full reading: the next gap in
+        # LDAP's events, or the daily check at 03:45 (`app.tasks`)
         await reread()
 
 
@@ -193,7 +193,15 @@ async def check() -> None:
     if not config.get().is_ldap_configured():
         return
     await reread()
-    await drift.compare()
+    try:
+        await drift.compare()
+    except UnavailableError as error:
+        # the roster is not up, as it is not while it restarts: the status page says when the comparison failed and why
+        _LOGGER.warning(
+            "directory: LDAP was not compared with the roster, the roster did not answer: %s. The status page says so, "
+            "and the comparison runs again at 03:45",
+            error,
+        )
 
 
 async def _carried_out(change: roster_client.Change) -> str | None:
