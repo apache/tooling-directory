@@ -51,7 +51,7 @@ beside it, put the tests' copy of the roster's table there once:
 uv run python -c "import pathlib; from tests.fakes import aliases; aliases.keep_in(pathlib.Path('state'))"
 ```
 
-The e2e server and `scripts/run-preview.sh` put it there themselves.
+The e2e server, `scripts/run-preview.sh` and the compose setup (`scripts/start.sh`) put it there themselves.
 
 ### 3. Choose your development method
 

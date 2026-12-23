@@ -46,15 +46,29 @@ def unread(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(aliases, "_ALIASES", None)
 
 
-async def test_the_directory_starts_with_the_roster_s_table_asked_with_no_credential_and_keeps_it(
-    roster_fake, running_app
-) -> None:
+async def test_the_directory_starts_with_the_roster_s_table_asked_with_no_credential(roster_fake, running_app) -> None:
     """Read before serving, when the directory cannot yet serve the keys a credential is checked against."""
     assert "aliases" in roster_fake.reached
     asked = roster_fake.reached.index("aliases")
     assert roster_fake.presented[asked] is None
     assert slugify_committee("Responsible AI") == "rai"
-    assert _kept() == fixture.table()
+
+
+async def test_a_start_with_no_roster_and_no_table_kept_stops_the_app(app, roster_fake, unread) -> None:
+    """The start itself fails, rather than an error logged beside an app that serves."""
+    roster_fake.unavailable("aliases")
+    (config.get().base.state_dir_path / alias_table.KEPT).unlink()
+
+    with pytest.raises(alias_table.NotKeptError):
+        await app.startup()
+
+
+def test_the_table_is_read_again_every_hour() -> None:
+    from app import tasks
+
+    assert [
+        (task.name, task.cron_expression) for task in tasks.TASKS._tasks if task.name == "read_the_alias_table_again"
+    ] == [("read_the_alias_table_again", "20 * * * *")]
 
 
 async def test_a_table_the_roster_answers_later_is_used_and_kept(roster_fake, running_app) -> None:
@@ -121,13 +135,39 @@ async def test_a_kept_table_that_does_not_read_is_none(app, roster_fake, unread,
     assert "does not read" in caplog.text
 
 
-def test_what_was_folded_in_stays_when_another_table_is_used(app) -> None:
-    """A rename committee-info.yaml records is not in the table, and the next table read does not unsay it."""
-    aliases.fold_previous_names([("sourcelume", "Sourcelume", "Boyau")])
-    try:
-        aliases.use(_with_an_office("Office of Odd Names", "oddnames"))
-        assert slugify_committee("Boyau") == "sourcelume"
-        assert slugify_committee("Office of Odd Names") == "oddnames"
-    finally:
-        aliases.fold_previous_names([])
-        aliases.use(fixture.table())
+async def test_a_table_that_cannot_be_kept_is_in_use_and_the_one_kept_before_stays(
+    roster_fake, running_app, monkeypatch, caplog
+) -> None:
+    roster_fake.answer("aliases", 200, _with_an_office("Office of Odd Names", "oddnames"))
+
+    def full(*_args: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(alias_table.os, "replace", full)
+    with caplog.at_level(logging.ERROR):
+        await alias_table.read_again()
+
+    assert slugify_committee("Office of Odd Names") == "oddnames"
+    assert _kept() == fixture.table()
+    assert not (config.get().base.state_dir_path / f".{alias_table.KEPT}.new").exists()
+    assert "is in use, and not kept" in caplog.text
+
+
+async def test_an_empty_table_is_neither_used_nor_kept(roster_fake, running_app, caplog) -> None:
+    """The table's shape with no entry in it would give `rai` the slug of its name, and keep doing so."""
+    roster_fake.answer("aliases", 200, {"committees": {}, "offices": {}, "tlps": {}})
+
+    with caplog.at_level(logging.WARNING):
+        await alias_table.read_again()
+
+    assert slugify_committee("Responsible AI") == "rai"
+    assert _kept() == fixture.table()
+    assert "no entry in it" in caplog.text
+
+
+async def test_a_start_the_roster_answers_400_uses_the_table_kept(app, roster_fake, unread) -> None:
+    roster_fake.answer("aliases", 400, {"error": "a proxy's"})
+    async with app.app_context():
+        await alias_table.read()
+
+    assert slugify_committee("Responsible AI") == "rai"

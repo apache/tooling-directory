@@ -190,9 +190,9 @@ def create_app(
         quart_app.config["TEMPLATES_AUTO_RELOAD"] = True
 
     config.setup_app_config(quart_app, app_config)
+    _setup_logging(quart_app, app_config, test_environment)
     # the table kept last, until the roster's is read before serving (`tasks`): a name read before then reads by it
     alias_table.load_kept()
-    _setup_logging(quart_app, app_config, test_environment)
     db.init_database(quart_app)
     tasks.setup(quart_app, app_config, test_environment)
     security_headers.setup_security_headers(quart_app, lambda: app_config.base.csp_report_only)

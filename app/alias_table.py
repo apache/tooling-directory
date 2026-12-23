@@ -42,6 +42,10 @@ KEPT: Final = "aliases.json"
 """The file in the state directory that holds the last table the roster answered."""
 
 
+_NOT_ANSWERED: Final = (roster_client.UnavailableError, roster_client.RefusedError, ValueError)
+"""What asking the roster raises where it does not answer the table: a 400 is `ValueError` (`service_http.outcome`)."""
+
+
 class NotKeptError(RuntimeError):
     """The roster did not answer the alias table, and none was kept: the directory does not start."""
 
@@ -65,11 +69,16 @@ def load_kept() -> bool:
 
 
 def _keep(table: dict[str, Any]) -> None:
-    """`table` in the state directory, whole or not at all: written beside it and moved over it."""
+    """`table` in the state directory, whole or not at all: written beside it and moved over it. Logged where it
+    cannot be: the table is in use all the same, and the one kept before stays for the next start."""
     path = _kept()
     written = path.with_name(f".{KEPT}.new")
-    written.write_text(json.dumps(table), "utf-8")
-    os.replace(written, path)
+    try:
+        written.write_text(json.dumps(table), "utf-8")
+        os.replace(written, path)
+    except OSError as error:
+        _LOGGER.error("directory: the alias table read is in use, and not kept in %s: %s", path, error)
+        written.unlink(missing_ok=True)
 
 
 async def read() -> None:
@@ -77,7 +86,7 @@ async def read() -> None:
     last (`load_kept`); and `NotKeptError` where there is neither."""
     try:
         await _read()
-    except (roster_client.UnavailableError, roster_client.RefusedError) as error:
+    except _NOT_ANSWERED as error:
         if not load_kept():
             raise NotKeptError(f"the roster did not answer the alias table, and none is kept: {error}") from error
         _LOGGER.warning("directory: the roster did not answer the alias table, the one kept last is in use: %s", error)
@@ -88,11 +97,15 @@ async def read_again() -> None:
     not answer, the table in use stays, and that is logged."""
     try:
         await _read()
-    except (roster_client.UnavailableError, roster_client.RefusedError) as error:
+    except _NOT_ANSWERED as error:
         _LOGGER.warning("directory: the alias table was not read again: %s: %s", type(error).__name__, error)
 
 
 async def _read() -> None:
     table = await roster_client.aliases()
+    if not any(table.values()):
+        # the table's shape, and no entry in it: used, it would give every body the slug of its name, and kept, it
+        # would go on doing so across a restart
+        raise roster_client.UnavailableError("the roster answered an alias table with no entry in it")
     aliases.use(table)
     _keep(table)

@@ -230,16 +230,13 @@ def _get() -> CommitteeAliases:
 
 def use(table: Mapping[str, Any]) -> None:
     """From here on, `table` is the alias table: `{committees, offices, tlps}`, as the roster's
-    `GET /api/roster/aliases` answers it. What committee-info.yaml and podlings.xml folded in stays: it is
-    not part of the table, and is replaced by the next fold alone. `pydantic.ValidationError` where
-    `table` is not the table's shape, and the table in use stays as it was."""
+    `GET /api/roster/aliases` answers it. It replaces the one in use whole: the directory folds no name in from
+    committee-info.yaml or podlings.xml. `pydantic.ValidationError` where `table` is not the table's shape, and
+    the table in use stays as it was."""
     global _ALIASES
     from app import slugs
 
-    read = CommitteeAliases.model_validate(table)
-    if _ALIASES is not None:
-        read.restore(_ALIASES.folds())
-    _ALIASES = read
+    _ALIASES = CommitteeAliases.model_validate(table)
     # what was answered before was answered from another table
     slugs.slugify_committee.cache_clear()
 
