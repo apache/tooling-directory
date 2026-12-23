@@ -20,24 +20,31 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import datetime
+import logging
 import platform
 import time
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 import pydantic
 import quart
 import quart_schema
 import sqlalchemy
 
-from app import config, db, directory, pubsub
+from app import access, config, db, directory, pubsub, read_only
 from app.db.models import DBBase
-from app.directory import comparison, drift, people, public, roles
+from app.directory import audit, comparison, drift, people, public, roles
 from app.directory import service as directory_service
 from app.when import when
 
 from . import ADMIN
 from . import server_log as logs
+
+if TYPE_CHECKING:
+    import werkzeug.wrappers
+
+_LOGGER: Final = logging.getLogger(__name__)
 
 _STARTED: Final = time.monotonic()
 _STARTED_AT: Final = datetime.datetime.now(datetime.UTC)
@@ -70,6 +77,7 @@ async def server_status() -> str:
             ("Outgoing mail", app_config.smtp.host if app_config.smtp is not None else "none - no smtp block"),
             ("LDAP", "configured" if app_config.is_ldap_configured() else "none - no ldap block"),
             ("Roster", app_config.roster.url),
+            ("Read-only", _read_only_row(await read_only.state())),
         ],
         cursor=await directory_service.get_roster_cursor(directory.CONSUMER),
         idle=directory.idle(),
@@ -126,12 +134,14 @@ BROWSABLE: Final[dict[str, tuple[str, ...]]] = {
     "accountcreated": ("uid", "stamp", "source", "note"),
     # not `seen`, a list of paths that the comparison page shows
     "publiccomparison": ("name", "checked_at", "failed", "agrees_since"),
+    "systembanner": ("id", "message", "read_only", "set_by", "set_at"),
 }
 """Each table an admin may browse, with the columns shown. Name no column holding personal data: a
 name, an address, anything from a document."""
 
-NOT_BROWSABLE: Final[frozenset[str]] = frozenset({"directoryaudit"})
-"""The tables deliberately kept out of the browser, because what they hold is the Secretary's."""
+NOT_BROWSABLE: Final[frozenset[str]] = frozenset({"directoryaudit", "seengroup", "seenperson"})
+"""The tables deliberately kept out of the browser, because what they hold is the Secretary's: the audit log, and the
+last reading of LDAP it is found against."""
 
 
 SHOWN: Final = 200
@@ -235,3 +245,66 @@ async def server_log(query_args: LogFilter) -> str:
     asked = logs.Query(query_args.level, query_args.q, query_args.page, query_args.size, query_args.seen)
     shown = await asyncio.to_thread(logs.page, logging_file, asked)
     return await quart.render_template("server_log.html", shown=shown, query=query_args)
+
+
+def _read_only_row(state: read_only.State) -> str:
+    """Whether the directory is read-only, and by which switch: the reason is on the banner of every page."""
+    if not state.read_only:
+        return "no"
+    by = " and ".join(name for name, on in (("the banner", state.by_banner), ("the file", state.by_file)) if on)
+    return f"yes, by {by}"
+
+
+@dataclasses.dataclass
+class BannerQuery:
+    reuse: int | None = None
+    """A banner set before, whose message the form starts from."""
+
+
+_MAX_BANNER: Final = 1000
+"""The longest message the banner takes: it is on every page, and in every refusal."""
+
+
+@ADMIN.route("/banner")
+@quart_schema.validate_querystring(BannerQuery)
+async def banner(query_args: BannerQuery) -> str:
+    """The banner on every page, and the switch that makes the directory read-only (`app.read_only`): what is in
+    force, the form that changes it, and the messages set before, to use again."""
+    current = await directory_service.get_system_banner()
+    draft = current
+    # sqlite keys are signed 64-bit, and a larger one is an error before it is a miss
+    if query_args.reuse is not None and 0 < query_args.reuse < 2**63:
+        draft = await directory_service.get_system_banner_by_id(query_args.reuse) or current
+    return await quart.render_template(
+        "banner.html",
+        current=current,
+        draft_message=draft.message if draft else "",
+        draft_read_only=draft.read_only if draft else False,
+        history=await directory_service.get_system_banner_history(),
+        state=await read_only.state(),
+        flag_file=read_only.flag_file(),
+        max_message=_MAX_BANNER,
+    )
+
+
+@ADMIN.route("/banner", methods=["POST"])
+@read_only.let_through
+async def set_banner() -> werkzeug.wrappers.Response | tuple[str, int]:
+    """Put a banner in force, or clear it. Allowed while the directory is read-only: it is how the directory is made
+    writable. Made writable, it catches up on the roster's changes at once, rather than at the next hour."""
+    if (await read_only.state()).by_file:
+        # the file is for while the database is copied: a row written now could land in the copy that is left behind
+        return f"{read_only.flag_file()} exists: remove it on the server before changing the banner.", 409
+    form = await quart.request.form
+    clear = form.get("action") == "clear"
+    message = "" if clear else " ".join(form.get("message", "").split())
+    if len(message) > _MAX_BANNER:
+        return f"The message is {len(message)} characters long, and the banner takes {_MAX_BANNER} at most.", 422
+    making_read_only = not clear and form.get("readonly") == "on"
+    reader = await access.current_user()
+    await directory_service.set_system_banner(message, making_read_only, reader.uid if reader else "")
+    _LOGGER.warning("read-only: banner set by an admin; read-only %s", making_read_only)
+    if not (await read_only.state()).read_only:
+        quart.current_app.add_background_task(audit.flush)
+        quart.current_app.add_background_task(directory.catch_up)
+    return quart.redirect(quart.url_for(".banner"))

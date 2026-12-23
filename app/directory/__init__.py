@@ -36,14 +36,18 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
+from asfauthz.quart.service_http import UnavailableError
 from asfauthz.service_identity import DIRECTORY, acting_as
 
-from app import config
+from app import config, read_only
 from app.directory import audit, drift, service, write
 from app.loop_lock import LoopLock
 from app.roster import client as roster_client
+
+if TYPE_CHECKING:
+    from app.directory.tables import RosterCursor
 
 _LOGGER: Final[logging.Logger] = logging.getLogger(__name__)
 
@@ -91,21 +95,18 @@ async def catch_up() -> str | None:
         _LOGGER.warning("directory: no LDAP is configured, leaving the roster's changes unapplied")
         return f"it applies none of the roster's changes: {idle()}"
 
+    if (reason := await read_only.refusal()) is not None:
+        # its place stays where it is, and the next catch-up after the switch carries out what waited
+        _LOGGER.info("directory: read-only, leaving the roster's changes for later (%s)", reason)
+        return f"the directory is read-only: {reason}"
     async with _LOCK:
         cursor = await service.get_roster_cursor(CONSUMER)
         began, first = time.monotonic(), None
         while changes := await roster_client.changes(after=cursor.applied_through):
             for change in changes:
-                _LOGGER.info("directory: roster change %s", _described(change))
-                failure = await _carried_out(change)
-                if failure is not None:
-                    cursor.stopped_at, cursor.detail = change.id, failure
-                    await service.save_roster_cursor(cursor)
-                    _LOGGER.warning("directory: stopped at roster change %s: %s", change.id, failure)
-                    return f"it stopped at roster change #{change.id}; the log says why"
+                if (stopped := await _step(change, cursor)) is not None:
+                    return stopped
                 first = change.id if first is None else first
-                cursor.applied_through, cursor.stopped_at, cursor.detail = change.id, None, None
-                await service.save_roster_cursor(cursor)
         if first is None:
             _LOGGER.info("directory: no roster change after #%s", cursor.applied_through)
         else:
@@ -116,6 +117,24 @@ async def catch_up() -> str | None:
                 time.monotonic() - began,
             )
         return None
+
+
+async def _step(change: roster_client.Change, cursor: RosterCursor) -> str | None:
+    """Carry out one change and move the place past it; or, where the catch-up stops at it, what it answers."""
+    _LOGGER.info("directory: roster change %s", _described(change))
+    try:
+        failure = await _carried_out(change)
+    except read_only.ReadOnlyError as ex:
+        _LOGGER.info("directory: read-only since this catch-up began, stopping before #%s", change.id)
+        return f"the directory is read-only: {ex}"
+    if failure is not None:
+        cursor.stopped_at, cursor.detail = change.id, failure
+        await service.save_roster_cursor(cursor)
+        _LOGGER.warning("directory: stopped at roster change %s: %s", change.id, failure)
+        return f"it stopped at roster change #{change.id}; the log says why"
+    cursor.applied_through, cursor.stopped_at, cursor.detail = change.id, None, None
+    await service.save_roster_cursor(cursor)
+    return None
 
 
 def _described(change: roster_client.Change) -> str:
@@ -137,6 +156,14 @@ async def reread() -> None:
         return
     try:
         logged = await audit.reread()
+    except UnavailableError as error:
+        # the roster is not up, as it is not while it restarts: nothing is wrong that its next answer does not mend
+        _LOGGER.warning(
+            "directory: LDAP was not read again, the roster did not answer: %s. The audit has the last reading, and "
+            "reads again after the next gap in LDAP's events or at 03:45, whichever comes first",
+            error,
+        )
+        return
     except Exception:
         # the audit is a record of LDAP, not a condition of serving: the roster reads LDAP itself
         _LOGGER.exception("directory: could not read LDAP again")
@@ -155,8 +182,8 @@ async def on_ldap_event(event: dict[str, Any]) -> None:
         await audit.observe(dn)
     except Exception:
         _LOGGER.exception("directory: could not read %s again", dn)
-        # everything again, or the account the event named stays as it was until the 02:00 reading
-        # (`data_bundle.reload_roster`)
+        # everything again, or the account the event named stays as it was until the next full reading: the next gap in
+        # LDAP's events, or the daily check at 03:45 (`app.tasks`)
         await reread()
 
 
@@ -166,7 +193,16 @@ async def check() -> None:
     if not config.get().is_ldap_configured():
         return
     await reread()
-    await drift.compare()
+    try:
+        await drift.compare()
+    except UnavailableError as error:
+        # the roster is not up, as it is not while it restarts: the status page says when the comparison failed, and
+        # this line says why
+        _LOGGER.warning(
+            "directory: LDAP was not compared with the roster, the roster did not answer: %s. The status page says so, "
+            "and the comparison runs again at 03:45",
+            error,
+        )
 
 
 async def _carried_out(change: roster_client.Change) -> str | None:
@@ -177,6 +213,9 @@ async def _carried_out(change: roster_client.Change) -> str | None:
         return None
     try:
         await write.carry_out(change)
+    except read_only.ReadOnlyError:
+        # not a failure of this change: the switch came on while the catch-up ran, and its place stays as it is
+        raise
     except Exception as ex:
         _LOGGER.exception("directory: roster change %s was not carried out", change.id)
         return f"{type(ex).__name__}: {ex}"

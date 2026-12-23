@@ -30,9 +30,10 @@ from typing import TYPE_CHECKING
 import pytest
 import quart.signals
 import quart.testing.app
+from asfauthz.quart.service_http import UnavailableError
 
 from app import db, directory, tasks
-from app.directory import roles
+from app.directory import audit, roles
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -73,6 +74,88 @@ async def test_the_first_reading_is_stopped_before_the_database_closes(app, monk
 
     # stopped, and stopped while the database was still there to finish a write on
     assert database_open_when_stopped == [True]
+
+
+def _step(
+    order: list[str], name: str, then: asyncio.Event | None = None, waits: int = 0
+) -> Callable[[], Awaitable[None]]:
+    """A stand-in for one step of the startup, which says when it ran - after `waits` turns of the loop, as a step that
+    reads the database waits, so that one started beside it rather than after it finishes first."""
+
+    async def run() -> None:
+        for _ in range(waits):
+            await asyncio.sleep(0)
+        order.append(name)
+        if then is not None:
+            then.set()
+
+    return run
+
+
+async def test_the_first_reading_compares_with_the_last_runs_loaded_before_it(
+    app, monkeypatch, _migrated_db_template
+) -> None:
+    """The last run's reading is there before the first reading, which then logs what LDAP changed while the directory
+    was stopped."""
+    order: list[str] = []
+    read = asyncio.Event()
+    monkeypatch.setattr(audit, "load", _step(order, "load", waits=10))
+    monkeypatch.setattr(directory, "reread", _step(order, "reread", read))
+    monkeypatch.setattr(roles, "refresh", _nothing)
+    monkeypatch.setattr(tasks, "_listeners", lambda _config: [])
+    shutil.copyfile(_migrated_db_template, db.db_path())
+
+    running = quart.testing.app.TestApp(app, startup_timeout=60, shutdown_timeout=60)
+    await running.__aenter__()
+    try:
+        await asyncio.wait_for(read.wait(), 10)
+    finally:
+        await running.__aexit__(None, None, None)
+
+    assert order == ["load", "reread"]
+
+
+async def test_after_the_first_reading_the_directory_catches_up_on_the_roster(app, monkeypatch) -> None:
+    """What the roster changed while the directory was stopped is carried out at startup, not at its next change or on
+    the half hour. The roles were read beside the first reading, and are not read again."""
+    order: list[str] = []
+    monkeypatch.setattr(directory, "catch_up", _step(order, "catch-up"))
+    monkeypatch.setattr(roles, "refresh", _step(order, "roles"))
+    monkeypatch.setattr(tasks, "build_the_public_files", _step(order, "public files"))
+
+    await tasks.after_the_first_reading()
+
+    assert order == ["catch-up", "public files"]
+
+
+async def test_a_roster_that_does_not_answer_at_startup_still_lets_the_files_be_built(app, monkeypatch, caplog) -> None:
+    order: list[str] = []
+
+    async def unavailable() -> None:
+        raise UnavailableError("the roster is restarting")
+
+    monkeypatch.setattr(directory, "catch_up", unavailable)
+    monkeypatch.setattr(tasks, "build_the_public_files", _step(order, "public files"))
+
+    await tasks.after_the_first_reading()
+
+    assert order == ["public files"]
+    assert "the directory could not catch up on the roster's changes" in caplog.text
+
+
+async def test_a_catch_up_that_fails_at_startup_still_lets_the_files_be_built(app, monkeypatch) -> None:
+    order: list[str] = []
+
+    async def fails() -> None:
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(directory, "catch_up", fails)
+    monkeypatch.setattr(tasks, "build_the_public_files", _step(order, "public files"))
+
+    with pytest.raises(RuntimeError):
+        await tasks.after_the_first_reading()
+
+    assert order == ["public files"]
 
 
 @dataclasses.dataclass

@@ -1,0 +1,147 @@
+{% extends "layouts/base.html" %}
+
+{% block title %}
+  Banner and read-only
+{% endblock title %}
+
+{% block page_title %}
+  Banner and read-only
+{% endblock page_title %}
+
+{% block stylesheets %}
+  {{ super() }}
+  <style>
+      .banner-now {
+          display: grid;
+          grid-template-columns: max-content 1fr;
+          gap: 0.25rem 1rem;
+          margin: 0 0 1.5rem;
+      }
+
+      .banner-now dt {
+          font-size: 0.8125rem;
+          letter-spacing: 0.04em;
+          text-transform: uppercase;
+          color: var(--bs-secondary-color);
+          align-self: baseline;
+      }
+
+      .banner-now dd {
+          margin: 0;
+          overflow-wrap: anywhere;
+      }
+
+      .banner-form {
+          max-width: 46rem;
+      }
+  </style>
+{% endblock stylesheets %}
+
+{% block content %}
+  <p class="banner-form">
+    The banner is shown at the top of every page. Make the directory read-only to refuse every change while you
+    work on it: writes to LDAP and to its database, the catch-up on the roster's changes, and the scheduled jobs that
+    write. The banner then gives the reason, and so does each refused change. Reading goes on as usual, and the
+    changes that waited are carried out once the directory is writable again.
+  </p>
+
+  <h2 class="h5">Now</h2>
+  <dl class="banner-now" id="banner-now">
+    <dt>The directory is</dt>
+    <dd data-testid="banner-state">
+      {% if state.read_only %}
+        <strong>read-only</strong>
+        {% if state.by_banner and state.by_file %}
+          &mdash; set here, and by the file
+        {% elif state.by_file %}
+          &mdash; by the file
+        {% else %}
+          &mdash; set here
+        {% endif %}
+      {% else %}
+        writable
+      {% endif %}
+    </dd>
+    <dt>Banner</dt>
+    <dd>
+      {% if state.message %}{{ state.message }}{% else %}<span class="text-body-secondary">No banner.</span>{% endif %}
+    </dd>
+    {% if current %}
+      <dt>Last set</dt>
+      <dd>by {{ current.set_by }}, {{ current.set_at.strftime("%Y-%m-%d %H:%M") }} UTC</dd>
+    {% endif %}
+    <dt>The file</dt>
+    <dd>
+      <span class="font-monospace">{{ flag_file }}</span>
+      {% if state.by_file %}
+        exists, so the directory is read-only whatever is set here. Remove it on the server to make the directory writable.
+      {% else %}
+        does not exist. An operator can create it to make the directory read-only without this page; its text is the
+        reason.
+      {% endif %}
+    </dd>
+  </dl>
+
+  <h2 class="h5">Change it</h2>
+  <form method="post" action="{{ url_for('.set_banner') }}" class="banner-form mb-4" id="banner-form">
+    <div class="mb-3">
+      <label for="banner-message" class="form-label">Message</label>
+      <textarea class="form-control"
+                id="banner-message"
+                name="message"
+                rows="3"
+                maxlength="{{ max_message }}"
+                aria-describedby="banner-message-help">{{ draft_message }}</textarea>
+      <div id="banner-message-help" class="form-text">
+        Plain text, on one line. While the directory is read-only it is the reason given; leave it empty for a general one.
+      </div>
+    </div>
+    <div class="form-check form-switch mb-3">
+      <input class="form-check-input"
+             type="checkbox"
+             role="switch"
+             id="banner-read-only"
+             name="readonly"
+             {% if draft_read_only %}checked{% endif %} />
+      <label class="form-check-label" for="banner-read-only">Make the directory read-only</label>
+    </div>
+    <div class="d-flex gap-2">
+      <button type="submit" class="btn btn-primary" name="action" value="save">Save</button>
+      <button type="submit" class="btn btn-outline-secondary" name="action" value="clear">
+        Clear the banner
+      </button>
+    </div>
+  </form>
+
+  <h2 class="h5">Set before</h2>
+  {% if history %}
+    <div class="table-responsive">
+      <table class="table table-sm" id="banner-history">
+        <thead>
+          <tr>
+            <th scope="col">Message</th>
+            <th scope="col">Read-only</th>
+            <th scope="col">Set</th>
+            <th scope="col"><span class="visually-hidden">Use</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in history %}
+            <tr>
+              <td class="text-break">{{ row.message }}</td>
+              <td>{{ "yes" if row.read_only else "no" }}</td>
+              <td class="text-nowrap">{{ row.set_by }}, {{ row.set_at.strftime("%Y-%m-%d") }}</td>
+              <td>
+                <a href="{{ url_for('.banner', reuse=row.id) }}">Use again</a>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="text-body-secondary">
+      No banner has been set yet. Each one you save is listed here, to use again.
+    </p>
+  {% endif %}
+{% endblock content %}

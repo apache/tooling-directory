@@ -116,6 +116,9 @@ class _Cache:
     """The creation dates answered before LDAP's (`read_corrections`); none until they are read."""
     read_at: datetime.datetime | None = None
     """When the last reading of every account that succeeded began, in UTC; None before the first."""
+    restored: Mapping[str, Person] | None = None
+    """Every account as the last run of the directory read it (`restore`), for the first reading to compare with; None
+    once it has, or where no run read them before."""
 
 
 _CACHE: Final = _Cache()
@@ -144,6 +147,12 @@ def known() -> Mapping[str, Person]:
     if _CACHE.people is None:
         raise NotReadError("the directory has not read LDAP yet")
     return _CACHE.people
+
+
+def as_read() -> Mapping[str, Person] | None:
+    """Every account by uid as LDAP was last read; None before the first reading, and without LDAP, where nobody was
+    read."""
+    return _CACHE.people if _configured() else None
 
 
 async def read() -> Mapping[str, Person]:
@@ -289,14 +298,16 @@ def _changes(before: Mapping[str, Person], after: Mapping[str, Person]) -> list[
 
 
 async def refresh() -> list[Changed]:
-    """Read every account again, and answer who changed since the last read - nobody, on the first."""
+    """Read every account again, and answer who changed since the last read - since the last run's, on the first after a
+    restart (`restore`), and nobody on the first ever."""
     if not _configured():
         return []
     async with _LOCK:
         started = datetime.datetime.now(datetime.UTC)
         accounts = await ldap.retrieve_all_people()
         read = {person.uid: person for person, _ in accounts}
-        previous, _CACHE.people = _CACHE.people, read
+        previous = _CACHE.people if _CACHE.people is not None else _CACHE.restored
+        _CACHE.people, _CACHE.restored = read, None
         dated = ((person.uid, _created(person.uid, stamp, _CACHE.corrections)) for person, stamp in accounts)
         _CACHE.created = {uid: created for uid, created in dated if created is not None}
         _CACHE.read_at = started
@@ -432,9 +443,16 @@ async def groups_of(uid: str) -> Groups:
     )
 
 
+def restore(people: Mapping[str, Person]) -> None:
+    """At startup, every account as the last run read it: the first reading compares with it, and answers what changed
+    while the directory was stopped. Nobody is known from it: it may be days old."""
+    _CACHE.restored = people or None
+
+
 def forget() -> None:
     """Drop what was read, as a restart would. For tests."""
     _CACHE.people = None
+    _CACHE.restored = None
     _CACHE.created = {}
     _CACHE.corrections = {}
     _CACHE.read_at = None

@@ -27,7 +27,7 @@ from asfauthz.quart.api import API, callable_only_by
 from asfauthz.quart.service_callers import service_caller
 from asfauthz.quart.service_http import UnavailableError
 from asfauthz.roles import Role
-from asfauthz.service_identity import AGENDA, ROSTER
+from asfauthz.service_identity import AGENDA, ROSTER, SECRETARY_RECORDS
 
 from app.directory import people
 
@@ -47,16 +47,20 @@ async def directory_project_members(cn: str) -> tuple[Any, int]:
     return list(members), 200
 
 
+_ADMINS_ONLY = {ROSTER: "the roster", SECRETARY_RECORDS: "Secretary records"}
+"""The services that read the admin groups and no other, by what a refusal calls them."""
+
+
 @API.route("/directory/groups/<cn>/members", methods=["GET"])
-@callable_only_by(AGENDA, ROSTER)
+@callable_only_by(AGENDA, ROSTER, SECRETARY_RECORDS)
 async def directory_service_group_members(cn: str) -> tuple[Any, int]:
     """The uids in one of the service groups BAT core seats its directors and admins from
-    (`people.ASKED_SERVICES`): `[uid]`. BAT core, and the roster where it runs on its own for its admins alone -
-    `cn=infrastructure-root` and `cn=tooling` (apache/tooling-agenda#1282) - each by the JWT it signs: no reader is
-    served these groups. 400 for any other group, 403 for the roster asking for another of them, 503 without LDAP,
-    without the group, or while LDAP cannot be read."""
-    if service_caller() == ROSTER and cn not in people.ADMIN_GROUPS:
-        return {"error": f"the roster reads its admins alone: {', '.join(people.ADMIN_GROUPS)}"}, 403
+    (`people.ASKED_SERVICES`): `[uid]`. BAT core, and the roster where it runs on its own and Secretary records
+    for their admins alone - `cn=infrastructure-root` and `cn=tooling` (apache/tooling-agenda#1282) - each by the
+    JWT it signs: no reader is served these groups. 400 for any other group, 403 for the roster or Secretary
+    records asking for another of them, 503 without LDAP, without the group, or while LDAP cannot be read."""
+    if (reader := _ADMINS_ONLY.get(service_caller() or "")) is not None and cn not in people.ADMIN_GROUPS:
+        return {"error": f"{reader} reads its admins alone: {', '.join(people.ADMIN_GROUPS)}"}, 403
     try:
         members = await people.group_members(cn)
     except ValueError as ex:

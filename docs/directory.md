@@ -96,7 +96,7 @@ itself.
 | `GET` | `/api/directory/people/<uid>/groups` | the account's project groups and, of the service groups, only `cn=board` and `cn=pmc-chairs`: `{uid, projects: [{cn, owner}], services: [cn]}`, each in cn order; 404 where there is no account | anyone signed in |
 | `GET` | `/api/directory/accounts-created?since=&until=` | the accounts LDAP created in the period, both days included, either bound left out for none: `{days: {uid: day}, undated, as_of}`, or null where the directory cannot say; 400 for a period that is not one | the Secretary and an admin, BAT core |
 | `GET` | `/api/directory/projects/<cn>/members` | the uids in a project group, `[uid]`; 404 where there is none, 503 without LDAP | the Secretary and an admin, BAT core |
-| `GET` | `/api/directory/groups/<cn>/members` | the uids in `cn=board`, `cn=infrastructure-root` or `cn=tooling`, `[uid]`; 400 for any other group, 503 without LDAP or the group | BAT core; the roster on its own, for the admins' two |
+| `GET` | `/api/directory/groups/<cn>/members` | the uids in `cn=board`, `cn=infrastructure-root` or `cn=tooling`, `[uid]`; 400 for any other group, 503 without LDAP or the group | BAT core; the roster on its own and Secretary records, for the admins' two |
 | `POST` | `/api/directory/refresh` | reads every account and group again now, and answers `null` once the reading is over; a reading that fails is logged and leaves the last | BAT core alone |
 
 The three routes of `/api/directory/people`, and the search, answer 503 until the directory has read LDAP. Without LDAP configured - tests, an instance in
@@ -110,8 +110,9 @@ service groups the directory squares with the roster: the others - `cn=infrastru
 `GET /api/directory/groups/<cn>/members` answers the members of `cn=board`, `cn=infrastructure-root` and
 `cn=tooling` to BAT core, which seats its directors and admins from them, and `cn=infrastructure-root` and
 `cn=tooling` to the roster where it runs on its own, which reads its admins from them (apache/tooling-agenda#1282),
-each by the JWT it signs; the roster asking for `cn=board` is 403, a session is refused (`callable_only_by`), and any
-other group is 400 (`people.ASKED_SERVICES`).
+and to Secretary records, which reads its admins from them (apache/tooling-secretary-records#46), each by the JWT it
+signs; the roster or Secretary records asking for `cn=board` is 403, a session is refused (`callable_only_by`), and
+any other group is 400 (`people.ASKED_SERVICES`).
 The roster's page of a person (`/roster/people/<uid>`) reads the name and the groups from here.
 
 The directory's own pages of people are open to anyone signed in, as Whimsy's committer search and person page
@@ -158,12 +159,14 @@ The directory logs every change to LDAP it makes or sees, in `directoryaudit`
   logged, and is not unexpected: names are not the directory's to write yet.
 - **What nobody announced.** At startup, after a gap in the events, and once a day, the directory
   reads every account and every group it writes again, and logs what changed since its last reading.
-  The first reading after a restart is where it starts, and logs nothing.
+  The first reading after a restart compares with the last run's, which the directory keeps in its
+  database (`seengroup`, `seenperson`, never shown); only the first reading ever logs nothing.
 - **What its own write would hide.** A difference between what the directory last read of a group and
   what it finds there as it writes is somebody else's change, and is logged before the write is.
 
-What a group held is kept in memory, so a change made while BAT was down is not logged with who made
-it. The daily comparison is what finds it.
+A change made while the directory was stopped is logged at its first reading after, with whoever LDAP
+names as the last to modify the group - the last change of several, if several people made one. The
+daily comparison is what finds a change nobody saw.
 
 ## The daily comparison
 
@@ -281,7 +284,9 @@ requests as `svc:directory`, with keys it publishes at `/.well-known/jwks.json`.
 
 What it does besides answering a request is in `app/tasks.py`: the hourly catch-up on the roster's changes, the
 daily check, the roster's and LDAP's pubsub topics, and its first reading of LDAP and of the roles once it serves -
-not before, since the roster checks the directory's JWT against the keys the directory serves. The first reading and the pubsub
+not before, since the roster checks the directory's JWT against the keys the directory serves. After that first
+reading it catches up on the roster's changes once, so that a change made while it was stopped is carried out then,
+not at the next change or on the half hour. The first reading and the pubsub
 listeners are Quart's background tasks: as the app stops, each is cancelled and waited for before the database closes,
 so that nothing writes to a database that is gone.
 
@@ -291,6 +296,29 @@ Secretary's office among the roster's current bodies - its record once it is of 
 BAT gives it. Both are read at its start and every hour; the admins again after each change to LDAP it hears of,
 and the Secretaries after each change of the roster. A part that cannot be read keeps what was read last. The roster's topic hears of a change only where BAT publishes to
 it (`pubsub.publish_url` on BAT's side): without that, a change reaches the directory at the hourly catch-up.
+
+## Read-only
+
+For the steps of the migration that move a write from one place to another (apache/tooling-migration#8), the
+directory can be made read-only without a deployment, in either of two ways (`app/read_only.py`, taken from BAT's,
+apache/tooling-agenda#1190):
+
+- An admin sets it on `/admin/banner`, with a reason, which the directory keeps in its database (`systembanner`).
+- An operator creates the file `read-only` in the state directory; its text is the reason. This works where the page
+  cannot be reached, or while the database itself is copied.
+
+While either is set, every page says so and why, and the status page says by which. A request that would change
+something - any method but GET, HEAD and OPTIONS - is refused with 503 and the reason, but for the switch itself
+(`/admin/banner`) and BAT's request to read LDAP again (`/api/directory/refresh`), a reading. While the file is there
+the banner cannot be changed: the file is for while the database is copied. The catch-up on the roster's changes waits
+at its place - one the switch meets half way stops there, and saves nothing - and the public files are not built.
+LDAP is still read, and the audit holds what it finds in memory until it may write it: the last reading of each group
+moves on with each reading, so a change not written then would be logged by none. The reading saved in the database
+does not move on until the rows are written, so a restart loses nothing: the first reading after it finds what was
+held again. Under all of this, a write to LDAP
+raises, in both places the directory writes it (`write.carry_out`, `settle`). Made writable on the page, the directory
+writes what the audit held and catches up at once; with the file removed, at the next reading and at the next hour or
+announcement.
 
 ## Its database
 

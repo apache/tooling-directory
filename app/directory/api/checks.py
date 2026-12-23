@@ -31,7 +31,7 @@ from asfauthz.quart.api import API, as_written, callable_only_by, to_the_end
 from asfauthz.roles import Role
 from asfauthz.service_identity import AGENDA
 
-from app import config, directory
+from app import config, directory, read_only
 from app.directory import drift
 from app.directory.status import document as directory_status_document
 
@@ -83,6 +83,8 @@ async def directory_consistency() -> tuple[dict[str, Any], int]:
 
 
 @API.route("/directory/refresh", methods=["POST"])
+# a reading, which writes nothing the switch does not hold (the audit's rows): BAT's digest asks it while read-only too
+@read_only.let_through
 @callable_only_by(AGENDA)
 async def directory_refresh() -> quart.Response:
     """Read every account and every group the directory writes again now, and answer `null` once the reading is

@@ -113,7 +113,7 @@ def fake_ldap(monkeypatch) -> FakeDirectory:
     monkeypatch.setattr(ldap.Project, "find_one", find_project)
     monkeypatch.setattr(ldap.Project, "add", add_project)
 
-    async def save_audit(rows: list[DirectoryAudit]) -> None:
+    async def save_audit(rows: list[DirectoryAudit], **_reading: object) -> None:
         fake.audit.extend(rows)
 
     monkeypatch.setattr(directory_service, "save_directory_audit", save_audit)

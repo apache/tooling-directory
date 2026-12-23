@@ -300,6 +300,54 @@ async def test_a_comparison_the_roster_cannot_answer_says_so_and_is_raised(app, 
     assert failed is not None and failed.why.startswith("UnavailableError: "), failed
 
 
+async def test_the_daily_check_warns_where_the_roster_does_not_answer(
+    app, with_ldap, status, rereads, monkeypatch, caplog
+) -> None:
+    """The roster is down while it restarts: nothing is wrong that its next answer does not mend, and the status page
+    says the comparison failed."""
+    roster_at(monkeypatch, nowhere())
+
+    with caplog.at_level(logging.WARNING, logger="app.directory"):
+        await directory.check()
+
+    logged = [record for record in caplog.records if record.name == "app.directory"]
+    assert [record.levelno for record in logged] == [logging.WARNING]
+    assert "LDAP was not compared with the roster, the roster did not answer" in logged[0].getMessage()
+    assert logged[0].exc_info is None, "no traceback"
+    failed = drift.last_failure()
+    assert failed is not None and failed.why.startswith("UnavailableError: "), failed
+    assert rereads == ["reread"], "it reads LDAP again first"
+
+
+async def test_the_daily_check_still_fails_where_the_roster_refuses(
+    running_app, with_ldap, status, rereads, roster_fake
+) -> None:
+    """A refusal is a configuration or a JWT that is wrong, not a roster that is down."""
+    roster_fake.refuse()
+
+    with pytest.raises(service_http.RefusedError):
+        await directory.check()
+
+
+async def test_the_daily_check_still_fails_where_ldap_cannot_be_read(
+    app, with_ldap, status, rereads, monkeypatch
+) -> None:
+    """Only a roster that did not answer is a warning: LDAP that cannot be read is a fault of its own."""
+
+    async def unreadable() -> dict[str, audit.Group]:
+        raise bonsai.LDAPError("ldap.apache.org refused the bind")
+
+    monkeypatch.setattr(audit, "read_owned", unreadable)
+    monkeypatch.setattr(roster_client, "record", _no_bodies)
+
+    with pytest.raises(bonsai.LDAPError):
+        await directory.check()
+
+
+async def _no_bodies() -> list[object]:
+    return []
+
+
 async def test_a_register_the_roster_cannot_answer_fails_the_check_within_ldap_alone(app, status, monkeypatch) -> None:
     roster_at(monkeypatch, nowhere())
 

@@ -120,3 +120,43 @@ class PublicComparison(DBBase, table=True):
     agrees_since: datetime.datetime | None = sqlmodel.Field(default=None, sa_column=sqlalchemy.Column(UTCDateTime))
     """Since when no difference has lasted (`comparison.LASTING`); None while one does, or before the first
     comparison."""
+
+
+class SystemBanner(DBBase, table=True):
+    """What an admin last said to every reader of the directory, and whether it is read-only while it says it
+    (`app.read_only`). The newest row is the one in force, and a row with no message and `read_only` off clears it.
+    Rows are never changed or deleted, so an earlier message can be used again."""
+
+    id: int | None = sqlmodel.Field(default=None, primary_key=True)
+    message: str
+    read_only: bool = False
+    set_by: str
+    """The uid of the admin who set it."""
+    set_at: datetime.datetime = sqlmodel.Field(
+        default_factory=lambda: datetime.datetime.now(datetime.UTC),
+        sa_column=sqlalchemy.Column(UTCDateTime, nullable=False),
+    )
+
+
+class SeenGroup(DBBase, table=True):
+    """A group the directory watches, as it last read or wrote it (`app.directory.audit`): what the next reading is
+    compared with, after a restart too, so that a change made while the directory was stopped is logged. Never shown:
+    the uids are a group's people, and the audit log says what changed."""
+
+    dn: str = sqlmodel.Field(primary_key=True)
+    members: list[str] = sqlmodel.Field(
+        default_factory=list, sa_column=sqlalchemy.Column(sqlalchemy.JSON, nullable=False)
+    )
+    owners: list[str] = sqlmodel.Field(
+        default_factory=list, sa_column=sqlalchemy.Column(sqlalchemy.JSON, nullable=False)
+    )
+
+
+class SeenPerson(DBBase, table=True):
+    """An account as the directory last read it (`app.directory.people`): what the next reading is compared with,
+    after a restart too. A public name and addresses, so never shown: the audit log says what changed, to the
+    Secretary."""
+
+    uid: str = sqlmodel.Field(primary_key=True)
+    name: str | None = None
+    mail: list[str] = sqlmodel.Field(default_factory=list, sa_column=sqlalchemy.Column(sqlalchemy.JSON, nullable=False))
