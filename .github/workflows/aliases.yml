@@ -1,0 +1,66 @@
+name: The alias table is the roster's
+
+# The tests, the behaviour record and the e2e server run with no roster to ask, so they read a copy of the roster's
+# alias table (tests/fakes/aliases.py). This fails when the copy differs from the roster's aliases.yaml on main:
+# copy the roster's file over it. Every day too, since the roster's file changes in the roster's repository, and
+# a red day opens an issue. A pull request runs it only where it changes the copy or this file: one that does not
+# would go red for a change in the roster that it did not make.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    paths:
+      - tests/fakes/aliases.yaml
+      - .github/workflows/aliases.yml
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      # the issue a red day opens, or comments on
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Compare tests/fakes/aliases.yaml with the roster's aliases.yaml on main
+        run: |
+          curl --fail --silent --show-error --location --retry 3 \
+            https://raw.githubusercontent.com/apache/tooling-roster/main/app/models/data/aliases.yaml \
+            > "$RUNNER_TEMP/roster-aliases.yaml"
+          diff -u "$RUNNER_TEMP/roster-aliases.yaml" tests/fakes/aliases.yaml
+
+      # A red day nobody opens is no check: one issue says so, and each day it stays red adds to it. The issue is
+      # one this workflow opened, by its exact title: in a public repository anybody can open an issue whose title
+      # merely contains this one.
+      - name: Say so in an issue
+        if: failure() && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          # a lookup that failed is not a lookup that found nothing, and would open a second issue
+          set -o pipefail
+          title="The tests' copy of the roster's alias table differs from the roster's"
+          body="tests/fakes/aliases.yaml is not the roster's aliases.yaml on main: $RUN"
+          number=$(
+              gh issue list --repo "$GITHUB_REPOSITORY" --state open --author app/github-actions \
+                  --search "\"$title\" in:title" --json number,title --jq '.[] | "\(.number)\t\(.title)"' |
+                  awk -F '\t' -v title="$title" '$2 == title && !found { print $1; found = 1 }'
+          )
+          if [ -n "$number" ]; then
+              gh issue comment "$number" --repo "$GITHUB_REPOSITORY" --body "$body"
+          else
+              gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          fi
