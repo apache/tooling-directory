@@ -136,3 +136,27 @@ class SystemBanner(DBBase, table=True):
         default_factory=lambda: datetime.datetime.now(datetime.UTC),
         sa_column=sqlalchemy.Column(UTCDateTime, nullable=False),
     )
+
+
+class SeenGroup(DBBase, table=True):
+    """A group the directory watches, as it last read or wrote it (`app.directory.audit`): what the next reading is
+    compared with, after a restart too, so that a change made while the directory was stopped is logged. Never shown:
+    the uids are a group's people, and the audit log says what changed."""
+
+    dn: str = sqlmodel.Field(primary_key=True)
+    members: list[str] = sqlmodel.Field(
+        default_factory=list, sa_column=sqlalchemy.Column(sqlalchemy.JSON, nullable=False)
+    )
+    owners: list[str] = sqlmodel.Field(
+        default_factory=list, sa_column=sqlalchemy.Column(sqlalchemy.JSON, nullable=False)
+    )
+
+
+class SeenPerson(DBBase, table=True):
+    """An account as the directory last read it (`app.directory.people`): what the next reading is compared with,
+    after a restart too. A public name and addresses, so never shown: the audit log says what changed, to the
+    Secretary."""
+
+    uid: str = sqlmodel.Field(primary_key=True)
+    name: str | None = None
+    mail: list[str] = sqlmodel.Field(default_factory=list, sa_column=sqlalchemy.Column(sqlalchemy.JSON, nullable=False))

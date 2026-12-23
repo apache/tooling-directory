@@ -27,9 +27,12 @@ the roster is of record, a PMC's roster is committee-info.txt's and Whimsy write
 of course, so only cn=pmc-chairs and cn=board are watched that closely.
 
 What a group was is kept in memory, and every reading compared with it - and every write of the
-directory's own - holds `LOCK`, so that neither lands between the other's read and compare. After a
-restart the first reading of a group is where it starts, and logs nothing; the daily comparison with
-the roster (`drift`) is what finds a change nobody saw.
+directory's own - holds `LOCK`, so that neither lands between the other's read and compare. The last
+reading of each group and each account is saved with the rows it found (`SeenGroup`, `SeenPerson`), and
+read back at startup (`load`): the first reading after a restart compares with it, and logs what changed
+while the directory was stopped, with whoever LDAP names as the last to modify a group. Only the first
+reading ever is where the log starts, and logs nothing; the daily comparison with the roster (`drift`)
+is what finds a change nobody saw.
 """
 
 from __future__ import annotations
@@ -42,7 +45,7 @@ from typing import Any, Final
 from app import config, read_only
 from app.directory import ldap, people, service
 from app.directory.dns import PROJECTS, project_dns
-from app.directory.tables import DirectoryAudit
+from app.directory.tables import DirectoryAudit, SeenGroup, SeenPerson
 from app.loop_lock import LoopLock
 from app.roster import client as roster_client
 
@@ -82,6 +85,10 @@ class Group:
 class _Seen:
     groups: dict[str, Group] = dataclasses.field(default_factory=dict)
     """Each group by dn, as last read or written."""
+    saved_groups: dict[str, Group] = dataclasses.field(default_factory=dict)
+    """Each group by dn as the database has it: what `_save` compares `groups` with, to write what differs."""
+    saved_people: dict[str, people.Person] = dataclasses.field(default_factory=dict)
+    """Each account by uid as the database has it, compared with the people cache in the same way."""
 
 
 _SEEN: Final = _Seen()
@@ -234,26 +241,71 @@ def _person_rows(changed: people.Changed, dn: str) -> list[DirectoryAudit]:
 
 
 _HELD: list[DirectoryAudit] = []
-"""What a reading found while the directory was read-only, written by the first reading after it: the last reading of
-each group is kept in memory and moves on with each reading, so a change not written then would be logged by none."""
+"""What a reading found and could not write yet - while the directory was read-only, or when the save failed - written
+with the next: the last reading of each group moves on with each reading, so a change not written then would be logged
+by none."""
+
+
+_SAVING: Final = LoopLock()
+"""One save at a time: what is held stays held until it is saved, and two saves at once would both write it."""
 
 
 async def _save(rows: list[DirectoryAudit]) -> None:
+    """Write `rows`, with what was held and the readings they were found against. While read-only the readings wait
+    too: a restart then loses what was held, and the saved reading, older, finds it again."""
+    _HELD.extend(rows)
     if await read_only.refusal() is not None:
-        _HELD.extend(rows)
         if rows:
             _LOGGER.info("read-only: %d changes in LDAP held until the directory is writable again", len(rows))
         return
-    held = len(_HELD)
-    rows = [*_HELD, *rows]
-    if not rows:
-        return
-    await service.save_directory_audit(rows)
-    # only once they are saved: a save that fails keeps them for the next reading
-    del _HELD[:held]
-    for row in rows:
+    async with _SAVING:
+        saved = list(_HELD)
+        groups, accounts = _unsaved()
+        await service.save_directory_audit(
+            saved,
+            groups={
+                dn: SeenGroup(dn=dn, members=sorted(g.members), owners=sorted(g.owners)) for dn, g in groups.items()
+            },
+            people={
+                uid: SeenPerson(uid=uid, name=p.name, mail=list(p.mail)) if p is not None else None
+                for uid, p in accounts.items()
+            },
+        )
+        # only once they are saved: a save that fails keeps them for the next reading
+        del _HELD[: len(saved)]
+        _SEEN.saved_groups |= groups
+        _SEEN.saved_people = {uid: p for uid, p in (_SEEN.saved_people | accounts).items() if p is not None}
+    for row in saved:
         if row.unexpected:
             _LOGGER.warning("directory: %s %s %s %s by %s", row.entry, row.attribute, row.change, row.value, row.by)
+
+
+def _unsaved() -> tuple[dict[str, Group], dict[str, people.Person | None]]:
+    """Each group and each account whose reading differs from the one saved; None for an account that is gone. No
+    account before the first reading of them all."""
+    groups = {dn: group for dn, group in _SEEN.groups.items() if _SEEN.saved_groups.get(dn) != group}
+    read = people.as_read()
+    if read is None:
+        return groups, {}
+    accounts: dict[str, people.Person | None] = {
+        uid: person for uid, person in read.items() if _SEEN.saved_people.get(uid) != person
+    }
+    return groups, accounts | dict.fromkeys(_SEEN.saved_people.keys() - read.keys())
+
+
+async def load() -> None:
+    """At startup, before the first reading: the last reading of each group and each account, saved by the last run, for
+    the first reading to compare with. Nothing to compare without LDAP."""
+    if not config.get().is_ldap_configured():
+        return
+    groups = await service.get_seen_groups()
+    _SEEN.saved_groups = {
+        dn: Group(members=frozenset(g.members), owners=frozenset(g.owners)) for dn, g in groups.items()
+    }
+    _SEEN.groups.update(_SEEN.saved_groups)
+    accounts = await service.get_seen_people()
+    _SEEN.saved_people = {uid: people.Person(uid, p.name, tuple(p.mail)) for uid, p in accounts.items()}
+    people.restore(_SEEN.saved_people)
 
 
 async def flush() -> None:
@@ -285,8 +337,8 @@ async def observe(dn: str | None) -> bool:
 
 async def reread() -> int:
     """Read every account and every group the directory writes again, and log what changed since the
-    last reading: at startup, where it is where the log starts and nothing is logged; after a gap in
-    LDAP's events; and once a day. Answers how many changes it logged."""
+    last reading: at startup, against the last run's (`load`); after a gap in LDAP's events; and once a
+    day. Answers how many changes it logged."""
     accounts = [
         row for changed in await people.refresh() for row in _person_rows(changed, f"uid={changed.uid},{PEOPLE}")
     ]
@@ -301,5 +353,7 @@ async def reread() -> int:
 
 
 def forget() -> None:
-    """Drop every group's last reading, as a restart would. For tests."""
+    """Drop every group's last reading from memory, as a restart would; what was saved stays (`load`). For tests."""
     _SEEN.groups.clear()
+    _SEEN.saved_groups.clear()
+    _SEEN.saved_people.clear()

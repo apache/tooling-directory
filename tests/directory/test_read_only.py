@@ -402,7 +402,7 @@ async def test_held_rows_survive_a_save_that_fails(configured, monkeypatch) -> N
     await audit._save([found])
     read_only.flag_file().unlink()
 
-    async def locked(_rows: object) -> None:
+    async def locked(_rows: object, **_reading: object) -> None:
         raise RuntimeError("database is locked")
 
     monkeypatch.setattr(directory_service, "save_directory_audit", locked)
