@@ -135,6 +135,18 @@ async def test_a_jwt_that_says_secretary_records_and_is_not_signed_with_its_keys
     assert answer.status_code == 401
 
 
+async def test_secretary_records_is_not_let_in_where_the_directory_knows_no_url_for_it(
+    running_app, monkeypatch, tmp_path: pathlib.Path
+) -> None:
+    """Its keys are read at `secretary_records.url`: without one nothing proves who asks, so it is 401."""
+    ring = KeyRing(tmp_path / "secretary-keys", SECRETARY_RECORDS)
+    monkeypatch.setattr(config.get(), "secretary_records", None)
+
+    answer = await running_app.test_client().get(PATH, headers={"Authorization": f"Bearer {sign(ring, DIRECTORY)}"})
+
+    assert answer.status_code == 401
+
+
 async def test_bat_core_s_jwt_is_let_in(running_app, bat) -> None:
     answer = await running_app.test_client().get(
         "/api/directory/groups/board/members", headers={"Authorization": bat.bearer()}
