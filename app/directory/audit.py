@@ -254,11 +254,12 @@ async def _save(rows: list[DirectoryAudit]) -> None:
     """Write `rows`, with what was held and the readings they were found against. While read-only the readings wait
     too: a restart then loses what was held, and the saved reading, older, finds it again."""
     _HELD.extend(rows)
-    if await read_only.refusal() is not None:
-        if rows:
-            _LOGGER.info("read-only: %d changes in LDAP held until the directory is writable again", len(rows))
-        return
     async with _SAVING:
+        # under the lock: a save that waited for another may find the directory made read-only meanwhile
+        if await read_only.refusal() is not None:
+            if rows:
+                _LOGGER.info("read-only: %d changes in LDAP held until the directory is writable again", len(rows))
+            return
         saved = list(_HELD)
         groups, accounts = _unsaved()
         await service.save_directory_audit(

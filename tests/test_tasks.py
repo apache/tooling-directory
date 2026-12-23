@@ -76,10 +76,15 @@ async def test_the_first_reading_is_stopped_before_the_database_closes(app, monk
     assert database_open_when_stopped == [True]
 
 
-def _step(order: list[str], name: str, then: asyncio.Event | None = None) -> Callable[[], Awaitable[None]]:
-    """A stand-in for one step of the startup, which says when it ran."""
+def _step(
+    order: list[str], name: str, then: asyncio.Event | None = None, waits: int = 0
+) -> Callable[[], Awaitable[None]]:
+    """A stand-in for one step of the startup, which says when it ran - after `waits` turns of the loop, as a step that
+    reads the database waits, so that one started beside it rather than after it finishes first."""
 
     async def run() -> None:
+        for _ in range(waits):
+            await asyncio.sleep(0)
         order.append(name)
         if then is not None:
             then.set()
@@ -94,7 +99,7 @@ async def test_the_first_reading_compares_with_the_last_runs_loaded_before_it(
     was stopped."""
     order: list[str] = []
     read = asyncio.Event()
-    monkeypatch.setattr(audit, "load", _step(order, "load"))
+    monkeypatch.setattr(audit, "load", _step(order, "load", waits=10))
     monkeypatch.setattr(directory, "reread", _step(order, "reread", read))
     monkeypatch.setattr(roles, "refresh", _nothing)
     monkeypatch.setattr(tasks, "_listeners", lambda _config: [])
@@ -136,6 +141,21 @@ async def test_a_roster_that_does_not_answer_at_startup_still_lets_the_files_be_
 
     assert order == ["public files"]
     assert "the directory could not catch up on the roster's changes" in caplog.text
+
+
+async def test_a_catch_up_that_fails_at_startup_still_lets_the_files_be_built(app, monkeypatch) -> None:
+    order: list[str] = []
+
+    async def fails() -> None:
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(directory, "catch_up", fails)
+    monkeypatch.setattr(tasks, "build_the_public_files", _step(order, "public files"))
+
+    with pytest.raises(RuntimeError):
+        await tasks.after_the_first_reading()
+
+    assert order == ["public files"]
 
 
 @dataclasses.dataclass

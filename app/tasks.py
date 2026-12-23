@@ -107,8 +107,10 @@ async def after_the_first_reading() -> None:
     own, and what LDAP changed in the meantime already logged as somebody else's, by the reading. The roles were read
     beside the first reading. Then the public files are built, after the reading rather than beside it, which reads
     LDAP already."""
-    await _catch_up()
-    await build_the_public_files()
+    try:
+        await _catch_up()
+    finally:
+        await build_the_public_files()
 
 
 def _listeners(app_config: AppConfig) -> list[pubsub.PubSubListener]:

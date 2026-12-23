@@ -545,6 +545,48 @@ async def test_what_a_save_that_failed_held_is_saved_with_the_next_and_not_lost(
     assert audit._HELD == []
 
 
+async def test_two_saves_at_once_write_each_row_once_and_lose_none(fake, monkeypatch) -> None:
+    save = directory_service.save_directory_audit
+
+    async def slow(rows: list[DirectoryAudit], **reading: object) -> None:
+        await asyncio.sleep(0.01)
+        await save(rows, **reading)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(directory_service, "save_directory_audit", slow)
+    first, second = (
+        DirectoryAudit(entry=audit.dn_of_service("board"), attribute="member", change="added", value=uid)
+        for uid in ("first", "second")
+    )
+
+    await asyncio.gather(audit._save([first]), audit._save([second]))
+
+    assert [row.value for row in fake.logged] == ["first", "second"]
+    assert audit._HELD == []
+
+
+async def test_a_save_that_fails_part_way_commits_none_of_it(running_app, monkeypatch) -> None:
+    async def fails(*_args: object) -> None:
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(directory_service, "_upsert", fails)
+    row = DirectoryAudit(entry=audit.dn_of_service("board"), attribute="member", change="added", value="seated")
+
+    with pytest.raises(RuntimeError):
+        await directory_service.save_directory_audit([row], people={"bt": SeenPerson(uid="bt", name=None, mail=[])})
+
+    assert await directory_service.get_directory_audit(10) == [], "a row saved without its reading would log it twice"
+
+
+async def test_every_account_of_a_large_first_reading_is_saved(running_app) -> None:
+    accounts = {
+        f"u{n}": SeenPerson(uid=f"u{n}", name=None, mail=[]) for n in range(directory_service._UPSERTED * 2 + 1)
+    }
+
+    await directory_service.save_directory_audit([], people=accounts)
+
+    assert len(await directory_service.get_seen_people()) == len(accounts)
+
+
 async def test_the_last_reading_is_kept_in_the_database_beside_the_rows(running_app) -> None:
     board = audit.dn_of_service("board")
     row = DirectoryAudit(entry=board, attribute="member", change="added", value="seated")
