@@ -31,6 +31,7 @@ import yaml
 from app import config as app_config_module
 from app import db
 from app.webapp import create_app
+from tests.fakes import aliases
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Iterator
@@ -62,6 +63,8 @@ def app(services: dict[str, dict[str, str]]) -> Iterator[quart.Quart]:
             config_file,
         )
         config_file.flush()
+        # the alias table as the directory keeps it: the roster it would read it from answers nowhere
+        aliases.keep_in(pathlib.Path(state_dir))
         yield create_app(str(APP_DIR), config_file.name, test_environment=True)
 
 

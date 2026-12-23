@@ -41,6 +41,18 @@ below), and `/e2e/login/<uid>?roles=secretary,admin` signs you in. In a disposab
 
 Options A and B sign you in through ASF OAuth, with no role: to see the tool as a role, use option C.
 
+### The alias table
+
+The directory reads the names it gives a body's group by from the roster (`GET /api/roster/aliases`), and keeps
+the last table it read in its state directory. Where it has neither, it does not start. With no roster running
+beside it, put the tests' copy of the roster's table there once:
+
+```shell
+uv run python -c "import pathlib; from tests.fakes import aliases; aliases.keep_in(pathlib.Path('state'))"
+```
+
+The e2e server, `scripts/run-preview.sh` and the compose setup (`scripts/start.sh`) put it there themselves.
+
 ### 3. Choose your development method
 
 #### Option A: Devcontainer (recommended)

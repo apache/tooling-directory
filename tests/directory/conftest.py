@@ -17,6 +17,26 @@
 
 """The services the directory asks, on loopback for every test here (`tests.fakes.fixtures`)."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+import pytest
+
+from app import aliases
+from tests.fakes import aliases as fixture
 from tests.fakes.fixtures import bat, roster_fake, services
 
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
 __all__ = ["bat", "roster_fake", "services"]
+
+
+@pytest.fixture(autouse=True)
+def _alias_table() -> Iterator[None]:
+    """The roster's table, as an app's start gives it, for a test that reads a name with no app; and again after
+    each test, for the next one, whatever table the test left."""
+    aliases.use(fixture.table())
+    yield
+    aliases.use(fixture.table())

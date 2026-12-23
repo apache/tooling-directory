@@ -290,6 +290,14 @@ not at the next change or on the half hour. The first reading and the pubsub
 listeners are Quart's background tasks: as the app stops, each is cancelled and waited for before the database closes,
 so that nothing writes to a database that is gone.
 
+The ids it reads a body's name as - a group's cn is the id the name has, which is not always the slug of the name
+(`app/directory/dns.py`) - come from the roster's alias table, `GET /api/roster/aliases`
+(apache/tooling-migration#82): the directory keeps no copy of aliases.yaml. It asks for it before it serves, with
+no credential, since the route is anybody's and the directory cannot yet serve its keys; then every hour, at twenty
+past (`app/alias_table.py`). It keeps the last table it read in its state directory, `aliases.json`, and starts with
+that one. Where the roster does not answer, the table kept last stays in use; where none was ever kept, the
+directory does not start, rather than give a body the slug of its name - `responsibleai` for `rai`.
+
 The roles its routes check come from what it reads itself (`app/directory/roles.py`): ADMIN is a member of
 `cn=infrastructure-root` or `cn=tooling`, as BAT's admins are, and SECRETARY holds the Secretary's or the Assistant
 Secretary's office among the roster's current bodies - its record once it is of record, the files until then - as
@@ -344,5 +352,6 @@ ever made into LDAP again. Its place comes with BAT's copy, or is set by hand - 
   (apache/tooling-agenda#1241).
 - **`roster.of_record` is set twice.** The directory's copy of the roster's flag says whether a change made round it
   to a PMC's group is unexpected (`app/directory/audit.py`); it is set with the roster's own.
-- **The aliases of a body's name are a copy.** `app/aliases.py` and `app/models/data/aliases.yaml` are BAT's as at
-  the move; a name the roster folds in later is not folded here.
+- **What the roster folds into a body's names is not folded here.** The alias table is the roster's (see "How it
+  runs"), but a name the roster folds in from committee-info.yaml or podlings.xml is not in the table, and the
+  directory does not fold it.
