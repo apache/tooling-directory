@@ -20,13 +20,11 @@ from __future__ import annotations
 import collections
 import dataclasses
 import logging
-import os
 import re
 from itertools import chain
 from typing import TYPE_CHECKING, Any, Final, Self
 
 import pydantic
-import yaml
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -49,8 +47,6 @@ _RE_OFFICER_PREFIX: Final = re.compile(rf"^{OFFICER_PREFIX}", re.IGNORECASE)
 # nine projects a second identity apiece.
 _RE_PMC_PREFIX: Final = re.compile(r"^PMC:\s+", re.IGNORECASE)
 
-_ALIASES_FILE: Final = os.path.join(os.path.dirname(__file__), "models/data/aliases.yaml")
-
 
 def _lookup_key(name: str) -> str:
     """A name with what the record puts in front of it taken off, ready to be looked up.
@@ -59,24 +55,6 @@ def _lookup_key(name: str) -> str:
     resolved are shortened the same way.
     """
     return _RE_PMC_PREFIX.sub("", _RE_OFFICER_PREFIX.sub("", name.strip()))
-
-
-class _UniqueKeyLoader(yaml.SafeLoader):
-    """A YAML loader that refuses a repeated key rather than keeping the last one.
-
-    The default keeps the last silently, which for this file means the names under the earlier
-    entry resolve to nothing and the body they were meant to fold in keeps its own page. It is
-    invisible in the diff - both entries are right there, and both look like they count.
-    """
-
-    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict:  # type: ignore[override]
-        seen = set()
-        for key_node, _ in node.value:
-            key = self.construct_object(key_node, deep=deep)
-            if key in seen:
-                raise ValueError(f"aliases.yaml lists '{key}' more than once, so only the last would count")
-            seen.add(key)
-        return super().construct_mapping(node, deep)
 
 
 _ALIASES: CommitteeAliases | None = None
@@ -239,15 +217,31 @@ class Folds:
     podling_names: dict[str, str]
 
 
+class NotReadError(RuntimeError):
+    """No alias table yet: the directory reads the roster's, or the one it kept, before it serves
+    (`app.alias_table`), and gives no id from nothing."""
+
+
 def _get() -> CommitteeAliases:
-    global _ALIASES
-
     if _ALIASES is None:
-        with open(_ALIASES_FILE) as f:
-            data = _UniqueKeyLoader(f).get_single_data()
-        _ALIASES = CommitteeAliases.model_validate(data)
-
+        raise NotReadError("the alias table has not been read: the roster answers it (`app.alias_table`)")
     return _ALIASES
+
+
+def use(table: Mapping[str, Any]) -> None:
+    """From here on, `table` is the alias table: `{committees, offices, tlps}`, as the roster's
+    `GET /api/roster/aliases` answers it. What committee-info.yaml and podlings.xml folded in stays: it is
+    not part of the table, and is replaced by the next fold alone. `pydantic.ValidationError` where
+    `table` is not the table's shape, and the table in use stays as it was."""
+    global _ALIASES
+    from app import slugs
+
+    read = CommitteeAliases.model_validate(table)
+    if _ALIASES is not None:
+        read.restore(_ALIASES.folds())
+    _ALIASES = read
+    # what was answered before was answered from another table
+    slugs.slugify_committee.cache_clear()
 
 
 def fold_previous_names(renamed: Iterable[tuple[str, str, str]]) -> None:

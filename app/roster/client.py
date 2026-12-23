@@ -30,6 +30,7 @@ this answers.
 
 from __future__ import annotations
 
+import dataclasses
 import datetime  # noqa: TC003 - pydantic reads the annotations at runtime
 import itertools
 from typing import Any, Final
@@ -43,6 +44,7 @@ from asfauthz.quart.service_http import (
     remote,
 )
 
+from app.aliases import CommitteeAliases
 from app.roster.podling_documents import Podling
 from app.roster.record import VACANT, Kind, What
 from app.roster.record import Body as _RecordBody
@@ -59,6 +61,7 @@ __all__ = [
     "RefusedError",
     "UnavailableError",
     "What",
+    "aliases",
     "changes",
     "current_bodies",
     "podlings",
@@ -295,3 +298,14 @@ async def podlings() -> list[Podling]:
 
 
 _PODLINGS: Final = pydantic.TypeAdapter(list[Podling])
+
+
+async def aliases() -> dict[str, Any]:
+    """`GET /api/roster/aliases`: the alias table, `{committees, offices, tlps}`, each `{id: name or [names]}`.
+    Asked with no credential: the route is anybody's, and the directory asks it before it serves the keys a
+    credential of its own is checked against (`app.alias_table`)."""
+    answer = await dataclasses.replace(_roster(), credential=None).get("api", "roster", "aliases")
+    return _answered(_ALIAS_TABLE, answer).model_dump(include={"committees", "offices", "tlps"})
+
+
+_ALIAS_TABLE: Final = pydantic.TypeAdapter(CommitteeAliases)

@@ -42,7 +42,7 @@ from asfauthz.quart import (
     session_cookie,
 )
 
-from app import access, db, read_only, tasks, version
+from app import access, alias_table, db, read_only, tasks, version
 from app.models.role import DOCUMENTATION_ROLES
 
 if TYPE_CHECKING:
@@ -190,6 +190,8 @@ def create_app(
         quart_app.config["TEMPLATES_AUTO_RELOAD"] = True
 
     config.setup_app_config(quart_app, app_config)
+    # the table kept last, until the roster's is read before serving (`tasks`): a name read before then reads by it
+    alias_table.load_kept()
     _setup_logging(quart_app, app_config, test_environment)
     db.init_database(quart_app)
     tasks.setup(quart_app, app_config, test_environment)
