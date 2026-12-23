@@ -31,11 +31,11 @@ from typing import TYPE_CHECKING, Any
 import bonsai
 import pytest
 
-from app import config, directory
+from app import config, directory, read_only
 from app.directory import audit, dns, drift, people, settle
 from app.directory import service as directory_service
 from app.directory.people import Person
-from app.directory.tables import DirectoryAudit
+from app.directory.tables import DirectoryAudit, SeenGroup, SeenPerson
 from app.roster import client as roster_client
 from app.roster.record import Body, Former, Kind, Membership
 from tests.fakes.cases import holding, ldap_at
@@ -43,6 +43,8 @@ from tests.fakes.ldap import PEOPLE, Server
 from tests.fakes.ldap import person_dn as dn
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from tests.fakes.roster import RosterFake
 
 
@@ -53,6 +55,9 @@ class World:
     def __init__(self, server: Server) -> None:
         self.server = server
         self.logged: list[DirectoryAudit] = []
+        self.seen_groups: dict[str, SeenGroup] = {}
+        self.seen_people: dict[str, SeenPerson] = {}
+        """The last reading saved with the rows, as the database would keep it across a restart (`restart`)."""
         self.group(audit.PROJECTS, "arbustum", ["bt", "rwest"], owners=["bt"])
         self.group(audit.PROJECTS, "podling", ["someone"])
         for cn, uid in (("pmc-chairs", "bt"), ("board", "director"), ("infrastructure-root", "root")):
@@ -95,10 +100,28 @@ def fake(app, monkeypatch) -> World:
     )
     fake = World(server)
 
-    async def save(rows: list[DirectoryAudit]) -> None:
+    async def save(
+        rows: list[DirectoryAudit],
+        groups: Mapping[str, SeenGroup] | None = None,
+        people: Mapping[str, SeenPerson | None] | None = None,
+    ) -> None:
         fake.logged.extend(rows)
+        fake.seen_groups.update(groups or {})
+        for uid, person in (people or {}).items():
+            if person is None:
+                fake.seen_people.pop(uid, None)
+            else:
+                fake.seen_people[uid] = person
+
+    async def seen_groups() -> dict[str, SeenGroup]:
+        return dict(fake.seen_groups)
+
+    async def seen_people() -> dict[str, SeenPerson]:
+        return dict(fake.seen_people)
 
     monkeypatch.setattr(directory_service, "save_directory_audit", save)
+    monkeypatch.setattr(directory_service, "get_seen_groups", seen_groups)
+    monkeypatch.setattr(directory_service, "get_seen_people", seen_people)
     people.forget()
     audit.forget()
     yield fake
@@ -384,6 +407,208 @@ async def test_a_group_the_directory_wrote_is_compared_with_what_it_wrote(fake, 
     assert logged(fake) == [], "its own write, heard back on the change event, is not a change again"
 
 
+# --- across a restart ---------------------------------------------------------------------------
+
+
+async def restart() -> None:
+    """What the directory knows in memory gone, and the last reading read back from what was saved, as at startup."""
+    people.forget()
+    audit.forget()
+    await audit.load()
+
+
+async def test_a_change_to_a_group_while_the_directory_was_stopped_is_logged_with_who_made_it(fake, record) -> None:
+    await audit.reread()
+    await restart()
+    fake.change(audit.SERVICES, "pmc-chairs", "member", ["notachair"], dn("someone"))
+
+    assert await audit.reread() == 2
+
+    assert sorted(logged(fake)) == [
+        ("member", "added", "notachair", "someone", True),
+        ("member", "removed", "bt", "someone", True),
+    ]
+
+
+async def test_a_change_to_an_account_while_the_directory_was_stopped_is_logged(fake, record) -> None:
+    await audit.reread()
+    await restart()
+    fake.person("bt", "Bea Treeman", "bt@apache.org")
+    fake.person("new", "New Person")
+    fake.gone("rwest")
+
+    assert await audit.reread() == 3
+
+    assert sorted(logged(fake)) == [
+        ("account", "added", "new", None, False),
+        ("account", "removed", "rwest", None, False),
+        ("name", "changed", "Bea Treeman", None, False),
+    ]
+    assert sorted(fake.seen_people) == ["bt", "new"]
+
+
+async def test_the_first_reading_ever_logs_nothing_and_saves_every_account_and_group(fake, record) -> None:
+    assert await audit.reread() == 0
+
+    assert sorted(fake.seen_people) == ["bt", "rwest"]
+    assert fake.seen_people["bt"].name == "Bea Tree"
+    assert fake.seen_groups[audit.dn_of_service("pmc-chairs")].members == ["bt"]
+
+
+async def test_a_reading_that_finds_nothing_changed_saves_nothing_again(fake, record, monkeypatch) -> None:
+    await audit.reread()
+    saved: list[object] = []
+
+    async def save(rows: list[DirectoryAudit], **reading: dict[str, object]) -> None:
+        if rows or any(reading.values()):
+            saved.append((rows, reading))
+
+    monkeypatch.setattr(directory_service, "save_directory_audit", save)
+
+    await audit.reread()
+
+    assert saved == [], "a reading that matches the one saved has nothing to write"
+
+
+async def test_one_account_read_again_on_its_event_is_compared_with_after_a_restart(fake, record) -> None:
+    await audit.reread()
+    fake.person("bt", "Bea Treeman", "bt@apache.org")
+    await audit.observe(dn("bt"))
+    await restart()
+    fake.logged.clear()
+    fake.person("rwest", "Rae Westwood", "rwest@apache.org")
+
+    assert await audit.reread() == 1
+
+    assert [(r.entry, r.value) for r in fake.logged] == [(dn("rwest"), "Rae Westwood")], (
+        "the change logged on its event is not logged again after the restart"
+    )
+
+
+async def test_the_directorys_own_write_is_where_the_group_is_after_a_restart(fake, record) -> None:
+    await audit.reread()
+    board = audit.dn_of_service("board")
+    await audit.wrote(
+        board, audit.Group(members=frozenset({"director"})), audit.Group(members=frozenset({"director", "seated"})), 42
+    )
+    fake.change(audit.SERVICES, "board", "member", ["director", "seated"], dn("agenda"))
+    await restart()
+    fake.logged.clear()
+    fake.change(audit.SERVICES, "board", "member", ["director", "seated", "another"], dn("whimsyuser"))
+
+    assert await audit.reread() == 1
+
+    assert logged(fake) == [("member", "added", "another", "whimsyuser", True)], (
+        "its own write, read after a restart, is not a change again"
+    )
+
+
+async def test_a_change_held_while_read_only_is_logged_after_a_restart_that_lost_it(fake, record, monkeypatch) -> None:
+    await audit.reread()
+    refusal: list[str | None] = ["the database is being copied"]
+
+    async def refused() -> str | None:
+        return refusal[0]
+
+    monkeypatch.setattr(read_only, "refusal", refused)
+    fake.change(audit.SERVICES, "board", "member", ["director", "seated"], dn("whimsyuser"))
+    await audit.reread()
+    assert len(audit._HELD) == 1
+    audit._HELD.clear()
+    await restart()
+    refusal[0] = None
+
+    assert await audit.reread() == 1
+
+    assert logged(fake) == [("member", "added", "seated", "whimsyuser", True)]
+
+
+async def test_what_a_save_that_failed_held_is_saved_with_the_next_and_not_lost(fake, record, monkeypatch) -> None:
+    await audit.reread()
+    save = directory_service.save_directory_audit
+
+    async def locked(rows: list[DirectoryAudit], **reading: object) -> None:
+        if rows:
+            raise RuntimeError("database is locked")
+        await save(rows, **reading)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(directory_service, "save_directory_audit", locked)
+    fake.change(audit.SERVICES, "board", "member", ["director", "seated"], dn("whimsyuser"))
+    with pytest.raises(RuntimeError):
+        await audit.reread()
+    monkeypatch.setattr(directory_service, "save_directory_audit", save)
+
+    await audit.flush()
+
+    assert logged(fake) == [("member", "added", "seated", "whimsyuser", True)]
+    assert fake.seen_groups[audit.dn_of_service("board")].members == ["director", "seated"]
+    assert audit._HELD == []
+
+
+async def test_two_saves_at_once_write_each_row_once_and_lose_none(fake, monkeypatch) -> None:
+    save = directory_service.save_directory_audit
+
+    async def slow(rows: list[DirectoryAudit], **reading: object) -> None:
+        await asyncio.sleep(0.01)
+        await save(rows, **reading)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(directory_service, "save_directory_audit", slow)
+    first, second = (
+        DirectoryAudit(entry=audit.dn_of_service("board"), attribute="member", change="added", value=uid)
+        for uid in ("first", "second")
+    )
+
+    await asyncio.gather(audit._save([first]), audit._save([second]))
+
+    assert [row.value for row in fake.logged] == ["first", "second"]
+    assert audit._HELD == []
+
+
+async def test_a_save_that_fails_part_way_commits_none_of_it(running_app, monkeypatch) -> None:
+    async def fails(*_args: object) -> None:
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(directory_service, "_upsert", fails)
+    row = DirectoryAudit(entry=audit.dn_of_service("board"), attribute="member", change="added", value="seated")
+
+    with pytest.raises(RuntimeError):
+        await directory_service.save_directory_audit([row], people={"bt": SeenPerson(uid="bt", name=None, mail=[])})
+
+    assert await directory_service.get_directory_audit(10) == [], "a row saved without its reading would log it twice"
+
+
+async def test_every_account_of_a_large_first_reading_is_saved(running_app) -> None:
+    accounts = {
+        f"u{n}": SeenPerson(uid=f"u{n}", name=None, mail=[]) for n in range(directory_service._UPSERTED * 2 + 1)
+    }
+
+    await directory_service.save_directory_audit([], people=accounts)
+
+    assert len(await directory_service.get_seen_people()) == len(accounts)
+
+
+async def test_the_last_reading_is_kept_in_the_database_beside_the_rows(running_app) -> None:
+    board = audit.dn_of_service("board")
+    row = DirectoryAudit(entry=board, attribute="member", change="added", value="seated")
+    await directory_service.save_directory_audit(
+        [row],
+        groups={board: SeenGroup(dn=board, members=["director", "seated"], owners=[])},
+        people={
+            "bt": SeenPerson(uid="bt", name="Bea Tree", mail=["bt@apache.org"]),
+            "rwest": SeenPerson(uid="rwest", name="Rae West", mail=[]),
+        },
+    )
+    await directory_service.save_directory_audit(
+        [], people={"rwest": None, "bt": SeenPerson(uid="bt", name="Bea Treeman", mail=["bt@apache.org"])}
+    )
+
+    groups, seen = await directory_service.get_seen_groups(), await directory_service.get_seen_people()
+
+    assert {dn: (g.members, g.owners) for dn, g in groups.items()} == {board: (["director", "seated"], [])}
+    assert {uid: (p.name, p.mail) for uid, p in seen.items()} == {"bt": ("Bea Treeman", ["bt@apache.org"])}
+    assert row.id is not None
+
+
 # --- the daily comparison -----------------------------------------------------------------------
 
 
@@ -534,7 +759,7 @@ async def test_a_renamed_pmcs_group_still_under_its_old_name_is_the_directorys(
 
 
 async def test_a_write_whose_logging_fails_is_still_a_write(fake, record, monkeypatch) -> None:
-    async def refuse(rows: list[DirectoryAudit]) -> None:
+    async def refuse(rows: list[DirectoryAudit], **_reading: object) -> None:
         raise RuntimeError("database is locked")
 
     monkeypatch.setattr(directory_service, "save_directory_audit", refuse)

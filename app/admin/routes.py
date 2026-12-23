@@ -139,8 +139,9 @@ BROWSABLE: Final[dict[str, tuple[str, ...]]] = {
 """Each table an admin may browse, with the columns shown. Name no column holding personal data: a
 name, an address, anything from a document."""
 
-NOT_BROWSABLE: Final[frozenset[str]] = frozenset({"directoryaudit"})
-"""The tables deliberately kept out of the browser, because what they hold is the Secretary's."""
+NOT_BROWSABLE: Final[frozenset[str]] = frozenset({"directoryaudit", "seengroup", "seenperson"})
+"""The tables deliberately kept out of the browser, because what they hold is the Secretary's: the audit log, and the
+last reading of LDAP it is found against."""
 
 
 SHOWN: Final = 200

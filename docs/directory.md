@@ -159,12 +159,14 @@ The directory logs every change to LDAP it makes or sees, in `directoryaudit`
   logged, and is not unexpected: names are not the directory's to write yet.
 - **What nobody announced.** At startup, after a gap in the events, and once a day, the directory
   reads every account and every group it writes again, and logs what changed since its last reading.
-  The first reading after a restart is where it starts, and logs nothing.
+  The first reading after a restart compares with the last run's, which the directory keeps in its
+  database (`seengroup`, `seenperson`, never shown); only the first reading ever logs nothing.
 - **What its own write would hide.** A difference between what the directory last read of a group and
   what it finds there as it writes is somebody else's change, and is logged before the write is.
 
-What a group held is kept in memory, so a change made while BAT was down is not logged with who made
-it. The daily comparison is what finds it.
+A change made while the directory was stopped is logged at its first reading after, with whoever LDAP
+names as the last to modify the group - the last change of several, if several people made one. The
+daily comparison is what finds a change nobody saw.
 
 ## The daily comparison
 
@@ -282,7 +284,9 @@ requests as `svc:directory`, with keys it publishes at `/.well-known/jwks.json`.
 
 What it does besides answering a request is in `app/tasks.py`: the hourly catch-up on the roster's changes, the
 daily check, the roster's and LDAP's pubsub topics, and its first reading of LDAP and of the roles once it serves -
-not before, since the roster checks the directory's JWT against the keys the directory serves. The first reading and the pubsub
+not before, since the roster checks the directory's JWT against the keys the directory serves. After that first
+reading it catches up on the roster's changes once, so that a change made while it was stopped is carried out then,
+not at the next change or on the half hour. The first reading and the pubsub
 listeners are Quart's background tasks: as the app stops, each is cancelled and waited for before the database closes,
 so that nothing writes to a database that is gone.
 
@@ -309,8 +313,9 @@ something - any method but GET, HEAD and OPTIONS - is refused with 503 and the r
 the banner cannot be changed: the file is for while the database is copied. The catch-up on the roster's changes waits
 at its place - one the switch meets half way stops there, and saves nothing - and the public files are not built.
 LDAP is still read, and the audit holds what it finds in memory until it may write it: the last reading of each group
-moves on with each reading, so a change not written then would be logged by none. A restart loses what it holds: the
-first reading after a restart starts again, and logs nothing it did not see. Under all of this, a write to LDAP
+moves on with each reading, so a change not written then would be logged by none. The reading saved in the database
+does not move on until the rows are written, so a restart loses nothing: the first reading after it finds what was
+held again. Under all of this, a write to LDAP
 raises, in both places the directory writes it (`write.carry_out`, `settle`). Made writable on the page, the directory
 writes what the audit held and catches up at once; with the file removed, at the next reading and at the next hour or
 announcement.

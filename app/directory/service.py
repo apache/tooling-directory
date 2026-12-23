@@ -21,18 +21,29 @@ roster's changes, its audit log of LDAP, and the creation dates it answers befor
 from __future__ import annotations
 
 import datetime
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Final, cast
 
 import sqlmodel
+from sqlalchemy.dialects import sqlite
 from sqlmodel import col
 
 from app import db as database
-from app.directory.tables import AccountCreated, DirectoryAudit, PublicComparison, RosterCursor, SystemBanner
+from app.directory.tables import (
+    AccountCreated,
+    DirectoryAudit,
+    PublicComparison,
+    RosterCursor,
+    SeenGroup,
+    SeenPerson,
+    SystemBanner,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
     from sqlalchemy.engine import CursorResult
+
+    from app.db.engine import Session
 
 
 async def get_roster_cursor(consumer: str) -> RosterCursor:
@@ -54,12 +65,53 @@ async def save_roster_cursor(cursor: RosterCursor) -> None:
         await session.commit()
 
 
-async def save_directory_audit(rows: Sequence[DirectoryAudit]) -> None:
-    if not rows:
+_UPSERTED: Final = 500
+"""Rows in one statement: SQLite caps the parameters of one, and a first reading writes every account."""
+
+
+async def save_directory_audit(
+    rows: Sequence[DirectoryAudit],
+    groups: Mapping[str, SeenGroup] | None = None,
+    people: Mapping[str, SeenPerson | None] | None = None,
+) -> None:
+    """The audit log's new rows, and the last reading they were found against, in one transaction: a reading saved
+    without its rows would be compared with next, and the change it held logged by none. `people` maps a uid to None
+    for an account that is gone."""
+    groups, people = groups or {}, people or {}
+    if not (rows or groups or people):
         return
+    present = [person for person in people.values() if person is not None]
+    gone = [uid for uid, person in people.items() if person is None]
     async with database.session() as session:
         session.add_all(rows)
+        await _upsert(session, SeenGroup, "dn", list(groups.values()))
+        await _upsert(session, SeenPerson, "uid", present)
+        if gone:
+            await session.execute(sqlmodel.delete(SeenPerson).where(col(SeenPerson.uid).in_(gone)))
         await session.commit()
+
+
+async def _upsert(
+    session: Session, table: type[sqlmodel.SQLModel], key: str, values: Sequence[sqlmodel.SQLModel]
+) -> None:
+    """Each of `values` written over the row of its `key`, or added where there is none: one statement for many rows,
+    where `session.merge` reads each row first."""
+    for start in range(0, len(values), _UPSERTED):
+        statement = sqlite.insert(table).values([value.model_dump() for value in values[start : start + _UPSERTED]])
+        columns = {name: statement.excluded[name] for name in table.model_fields if name != key}
+        await session.execute(statement.on_conflict_do_update(index_elements=[key], set_=columns))
+
+
+async def get_seen_groups() -> dict[str, SeenGroup]:
+    """The last reading of each group the directory watches, by dn: none before the first reading."""
+    async with database.session() as session:
+        return {row.dn: row for row in (await session.execute(sqlmodel.select(SeenGroup))).scalars().all()}
+
+
+async def get_seen_people() -> dict[str, SeenPerson]:
+    """The last reading of each account, by uid: none before the first reading."""
+    async with database.session() as session:
+        return {row.uid: row for row in (await session.execute(sqlmodel.select(SeenPerson))).scalars().all()}
 
 
 async def get_directory_audit_row(row_id: int) -> DirectoryAudit | None:

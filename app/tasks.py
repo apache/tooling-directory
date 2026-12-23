@@ -32,7 +32,7 @@ from asfauthz.quart import optional
 from asfauthz.quart.service_http import RefusedError, UnavailableError
 
 from app import directory, pubsub, read_only
-from app.directory import comparison, people, public, roles
+from app.directory import audit, comparison, people, public, roles
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -51,12 +51,18 @@ async def catch_up_and_read_the_roles_again() -> None:
     """Every hour: catch up on the roster's changes, for the notification that never arrived. And read the admins
     and the Secretaries again, whatever the catch-up met."""
     try:
+        await _catch_up()
+    finally:
+        await roles.refresh()
+
+
+async def _catch_up() -> None:
+    """Catch up on the roster's changes, and log rather than raise where the roster refused or did not answer."""
+    try:
         await directory.catch_up()
     except (RefusedError, UnavailableError) as ex:
         level = logging.ERROR if isinstance(ex, RefusedError) else logging.WARNING
         _LOGGER.log(level, "the directory could not catch up on the roster's changes: %s: %s", type(ex).__name__, ex)
-    finally:
-        await roles.refresh()
 
 
 def _then[**P, R](
@@ -93,6 +99,18 @@ async def build_the_public_files() -> None:
 async def check_the_directory_against_the_roster() -> None:
     """Once a day: read LDAP again and compare it with the roster."""
     await directory.check()
+
+
+async def after_the_first_reading() -> None:
+    """Once the first reading has compared LDAP with the last run's: what the roster changed while the directory was
+    stopped is carried out, rather than at its next change or on the half hour - its writes logged as the directory's
+    own, and what LDAP changed in the meantime already logged as somebody else's, by the reading. The roles were read
+    beside the first reading. Then the public files are built, after the reading rather than beside it, which reads
+    LDAP already."""
+    try:
+        await _catch_up()
+    finally:
+        await build_the_public_files()
 
 
 def _listeners(app_config: AppConfig) -> list[pubsub.PubSubListener]:
@@ -148,16 +166,16 @@ def setup(quart_app: QuartApp, app_config: AppConfig, test_environment: bool) ->
 
     async def read() -> None:
         await asyncio.gather(directory.reread(), roles.refresh())
-        # after the first reading rather than beside it, which reads LDAP already; under test, as every task, when
-        # the test runs it
+        # under test, as every task, when the test runs it
         if not test_environment:
-            await build_the_public_files()
+            await after_the_first_reading()
 
     @quart_app.before_serving
     async def read_and_listen() -> None:
         # its own database alone, which the app has opened by now: before anything could catch up, or read LDAP
         await directory.find_its_place()
         await people.read_corrections()
+        await audit.load()
         public.load()
         # Read once the app serves, and not before: the roster and BAT core check the JWT of a request the directory
         # makes against the keys it serves, which it cannot serve while this hook holds the startup. Until LDAP is
